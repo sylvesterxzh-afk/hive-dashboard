@@ -1,0 +1,16 @@
+{
+  "port": 9940,
+  "model_url": "http://127.0.0.1:8080",
+  "logs": "C:\\llama\\logs",
+  "compact_at": [112722, 225444],
+  "hide_in_name": ["Qwen4-35B-A3B"],
+  "llama_specs": { "kv": "q8_0", "drafter": "MTP", "spec": 2 },
+  "cpu_max_w": 160,
+  "programs": [
+    { "label": "OC", "name": "OpenCode", "process": ["opencode.exe", "opencode-desktop.exe"], "agent": true },
+    { "model": true },
+    { "label": "SQL", "name": "MySQL", "service": "MySQL84" },
+    { "label": "Docker", "docker": true },
+    { "label": { "zh": "脚本", "en": "Script" }, "process": ["pwsh.exe"], "argument": "my-script.ps1" }
+  ]
+}

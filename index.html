@@ -1,0 +1,1470 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hive">
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Hive 仪表盘</title>
+<style>
+/* One accent (amber, the model) on a neutral ground; everything else is ink in a few steps; red only for alarms.
+   Two text sizes carry the page: small names over larger figures. Cards are chamfered plates whose frame is a gauge:
+   the model's is split among the sessions (paired from the foot upwards, with an extra session across the top); the GPU's and CPU's rise from the foot,
+   load on the left and power on the right. Figures are set in Geist, served beside the page. */
+@font-face { font-family: "Geist"; font-weight: 100 900; font-display: block; src: url(/geist.woff2) format("woff2"); }
+:root {
+  color-scheme: light;
+  --ground: #efefea; --plate: #f8f8f5; --ink: #161814; --ink2: #5f635a; --rule: #dfe1d9; --track: #dcded6;
+  --model: #b36f00; --dim: #d2a45c; --rest: #d3cbb9; --tone0: #34382f; --tone1: #7c8177; --alarm: #c8230f; --glow: #ff6a4d;
+  --cell-line: #b4b8ae; --heat0: #e4e6dd; --heat1: #c98a1c; --heat2: #5a3600;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #090a09; --plate: #101210; --ink: #f0f1eb; --ink2: #93978e; --rule: #20231f; --track: #282b27;
+    --model: #e2a03a; --dim: #7a5a28; --rest: #4b4234; --tone0: #d3d6cd; --tone1: #797e75; --alarm: #ff5d47; --glow: #ff9077;
+    --cell-line: #3e423b; --heat0: #20221e; --heat1: #cf8f2b; --heat2: #fff0cf;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #090a09; --plate: #101210; --ink: #f0f1eb; --ink2: #93978e; --rule: #20231f; --track: #282b27;
+  --model: #e2a03a; --dim: #7a5a28; --rest: #4b4234; --tone0: #d3d6cd; --tone1: #797e75; --alarm: #ff5d47; --glow: #ff9077;
+  --cell-line: #3e423b; --heat0: #20221e; --heat1: #cf8f2b; --heat2: #fff0cf;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; background: var(--ground); }
+h1, h2, p, dl, dt, dd, ul, ol { margin: 0; padding: 0; font-weight: inherit; font-size: inherit; }
+i, em { font-style: normal; }
+body { --by: 122px;
+  --lab: 10.5px; --val: 14px; --num: 29px; --ring: 3px; --cut: 13px; --pad: 13px; --gap: 9px; --rg: 6px; --cg: 10px; --ll: 13px; --lv: 17px; --strip: 112px;
+  margin: 0; color: var(--ink);
+  font: 400 var(--lab)/var(--ll) "Geist", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+  display: grid; height: 100vh; height: 100svh; overflow-y: auto; overflow-x: hidden;
+  grid-template: "name ctl" max-content "specs specs" max-content "note note" max-content "sheet sheet" minmax(var(--least, 0px), 1fr) "svc svc" max-content / minmax(0, 1fr) auto;
+  column-gap: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+small { font-size: var(--lab); font-weight: 400; color: var(--ink2); letter-spacing: 0; transition: color .4s; }
+p, dt, dd, b, h1 { transition: color .4s; }
+
+/* a digit is two layers, the old one fading out and the new one in; the unseen 0 gives it its width and baseline */
+.num { white-space: nowrap; } .num.steady { display: inline-block; text-align: right; }      /* steady: keeps the room of its longest recent figure, so what follows stays put */
+.d { display: inline-block; position: relative; line-height: inherit; } .d::before { content: "0"; visibility: hidden; }
+.d span { position: absolute; left: 0; top: 0; white-space: pre; line-height: inherit; user-select: none; }
+
+/* the air behind the cards: two faint glows and a few fine lines, breathing slowly; the plates let a little of it through */
+.air { position: fixed; inset: 0; z-index: -1; pointer-events: none; view-transition-name: air; }
+.air canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .air .glow { image-rendering: pixelated; will-change: opacity; opacity: 0; }
+::view-transition-old(air) { display: none; } ::view-transition-new(air), html[data-view]::view-transition-new(air) { animation: none; }
+
+/* heading */
+header { display: contents; }
+.name { grid-area: name; display: flex; align-items: baseline; gap: 9px; min-width: 0; padding-left: 3px; }
+h1 { font-size: 18px; font-weight: 600; letter-spacing: -.02em; line-height: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+h1.off { color: var(--ink2); }
+.conn { color: var(--ink2); white-space: nowrap; flex: none; }
+.ctl { grid-area: ctl; display: flex; align-items: center; margin-right: -4px; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
+.ctl button { min-width: 30px; height: 23px; padding: 0 7px; color: var(--ink2); display: inline-grid; place-items: center; font-weight: 500; transition: color .25s; }
+.ctl svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; display: block; }
+button:hover { color: var(--ink); }
+:focus-visible { outline: 1.5px solid var(--model); outline-offset: 2px; border-radius: 3px; }
+.specs { grid-area: specs; color: var(--ink2); display: flex; flex-wrap: wrap; column-gap: 12px; line-height: 15px; max-height: 45px; overflow: hidden; padding: 0 3px; }
+.specs::after { content: ""; flex: 1000 0 var(--by); height: 1lh; } .specs:empty::after { display: none; }      /* its last line leaves room for the credit */
+.by { grid-area: specs; justify-self: end; align-self: end; font-size: 10.5px; line-height: 15px; color: var(--ink2); text-decoration: none; white-space: nowrap; padding: 0 3px; transition: color .25s; } .by b { font-weight: 500; } .by:hover { color: var(--ink); }
+.specs span { white-space: nowrap; }
+.note { grid-area: note; margin-top: 7px; padding-left: 10px; border-left: 2px solid var(--alarm); font-size: 12px; line-height: 1.5; }
+.svc { grid-area: svc; list-style: none; display: flex; justify-content: space-between; gap: 4px 14px; padding: 8px 4px 0; color: var(--ink2); white-space: nowrap; overflow: hidden; line-height: 14px; }
+.svc li { display: flex; align-items: center; gap: 5px; transition: color .4s; } .svc b { font-weight: 400; }
+.svc i { width: 6px; height: 6px; transform: rotate(45deg); border: 1.2px solid var(--ink2); transition: background .4s, border-color .4s; }       /* outline: off, solid: on */
+.svc .ok { color: var(--ink); } .svc .ok i { background: var(--ink); border-color: var(--ink); }
+.svc .bad { color: var(--alarm); } .svc .bad i { border-color: var(--alarm); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.sheet {
+  grid-area: sheet; min-height: 0; margin-top: 8px; display: grid; gap: var(--gap);
+  grid-template: "model model" minmax(max-content, .8fr) "strip strip" minmax(max-content, 1fr) "gpu cpu" max-content "goals goals" max-content / minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* cards and their frame */
+.card { position: relative; min-width: 0; padding: var(--pad); display: grid; }
+.card > :not(.ring) { position: relative; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-width: var(--ring); pointer-events: none; will-change: transform; }
+.ring path { transition: stroke .5s; }
+/* the last fifth is a row of blocks, like a rev counter's red: each lights and goes out on its own, a step redder than the one before */
+.ring .blk { stroke: var(--alarm); opacity: .22; } .ring path.blk { transition: stroke .2s, opacity .2s; } .ring .blk.lit { stroke: var(--c); opacity: 1; }
+.ring .plate { fill: var(--plate); fill-opacity: .74; stroke: none; } .rest .ring .plate { fill-opacity: .55; }
+.ring .track { stroke: var(--track); }
+.ring .on, .ring .t0 { stroke: var(--tone0); }
+.ring .dim { stroke: var(--ink2); }
+.ring .rest { stroke: var(--tone1); }
+.ring text { font-size: 9.5px; font-weight: 600; fill: var(--ink2); text-anchor: middle; }
+
+.model { grid-area: model; padding-inline: calc(var(--pad) + 5px); grid-template: "speed map" 1fr "cells cells" auto "ses ses" auto / minmax(0, .92fr) minmax(0, 1.1fr); gap: 9px 14px; }
+.model.nomap { grid-template-columns: 1fr 0; column-gap: 0; } .model.nomap .map { visibility: hidden; }
+/* the number fills its column up to the map, as far as the height allows; its unit ends the line above it */
+.speed { grid-area: speed; container-type: size; display: grid; grid-template: auto auto auto auto / minmax(0, 1fr); align-content: space-between; min-width: 0; min-height: max(122px, 16.5svh); --kvh: calc(var(--ll) + var(--lv) + 8px); }
+.nomap .speed { grid-template: "word kv" auto "hero kv" minmax(0, 1fr) "sub kv" auto / auto minmax(0, 1fr); column-gap: 30px; min-height: 84px; --kvh: 0px; }
+.nomap #phase { grid-area: word; } .nomap .hero { grid-area: hero; } .nomap #heroSub { grid-area: sub; } .nomap .speed .kv { grid-area: kv; align-self: end; --cols: 2; }
+.say { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); }
+#phase { color: var(--ink); font-weight: 500; margin-right: 44px; } #phase.bad { color: var(--alarm); }
+.hero { font-size: min(60cqw, calc((100cqh - 2 * var(--ll) - var(--kvh) - 4px) / .86)); font-weight: 400; line-height: .86; letter-spacing: -.055em; white-space: nowrap; margin-left: -.045em; align-self: center; transition: color .5s; }
+.hero small { position: absolute; top: 0; right: 0; font-size: var(--lab); line-height: var(--ll); }
+.nomap .hero { font-size: min(34cqw, calc((100cqh - 2 * var(--ll) - 4px) / .86)); } .nomap .hero small { position: static; margin-left: .7em; }
+.hero.old { color: var(--ink2); }
+.speed .kv { padding-top: 8px; }
+.map { grid-area: map; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.map div { flex: 1; min-height: 0; position: relative; }
+.map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }   /* out of the flow: its pixel size must not stretch the card */
+.map p { color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; padding-top: 4px; }
+
+/* figures: a small name over the number, or both on one line */
+.kv { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: var(--rg) var(--cg); }
+.kv > div { min-width: 0; }
+.kv dt { color: var(--ink2); line-height: var(--ll); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv dd { font-size: var(--val); font-weight: 500; letter-spacing: -.015em; line-height: var(--lv); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kv dd small { margin-left: 1.5px; } .kv dd small:first-child { margin-left: 0; }
+.kv .bad dd, .kv .bad dt { color: var(--alarm); }
+.kv .line { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; border-top: 1px solid var(--rule); padding-top: calc(var(--rg) - 1px); }
+.kv .line dt { flex: 0 1 auto; min-width: 0; } .kv .line dd { flex: none; font-size: calc(var(--val) - 1.5px); white-space: pre; line-height: var(--ll); } .kv .line dd small { margin: 0 1px; }
+#kvModel { grid-area: cells; --cols: 5; border-top: 1px solid var(--rule); padding-top: 8px; }
+
+/* sessions: one cell each, numbered like the parts of the frame */
+.ses { grid-area: ses; display: grid; grid-template: repeat(var(--rows, 1), calc(var(--ll) + var(--lv))) / repeat(var(--n, 2), minmax(0, 1fr)); gap: var(--rg) var(--cg); border-top: 1px solid var(--rule); padding-top: 8px; }
+.s { min-width: 0; }
+.s p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink2); line-height: var(--ll); }
+.s p b { font-weight: 600; color: var(--ink); margin-right: 5px; } .s p b:empty { margin: 0; } .s p > span { color: var(--ink); margin-left: 4px; }
+.s .c { font-size: var(--val); line-height: var(--lv); color: var(--ink); font-weight: 500; letter-spacing: -.015em; min-height: var(--lv); }
+.s .c > span { margin: 0; } .s .c small { margin-left: 1px; white-space: pre; } .s .c > small { margin-left: 7px; }
+.s.solo { align-self: center; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; } .s.solo .c { min-height: 0; display: flex; flex-direction: row-reverse; align-items: baseline; } .s.solo .c > small { margin: 0 12px 0 0; }
+#kvSolo { grid-column: 1 / -1; --cols: 5; view-transition-name: session-solo; }
+.s.wait .c, .s.wait p b { color: var(--ink2); }
+.s.hot .c, .s.hot .c small { color: var(--alarm); }
+
+/* recorder: speed over load, on one time axis */
+.strip { grid-area: strip; position: relative; min-width: 0; min-height: var(--strip); margin: 0 3px; }
+.strip canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; }
+.lane { position: absolute; left: 0; top: 0; white-space: nowrap; color: var(--ink2); pointer-events: none; will-change: transform; }
+.lane i { display: inline-block; width: 9px; height: 2px; vertical-align: .28em; margin-right: 5px; } .lane b { font-weight: 600; color: var(--ink); margin-right: 4px; } .lane .u { margin-right: 9px; } .lane .k { margin-right: 3px; } .lane .v { color: var(--ink); font-weight: 500; margin-right: 8px; } .lane .v:empty, .lane .k:empty { margin: 0; } .lane .v + i { margin-left: 7px; }
+.ranges { position: absolute; right: -7px; top: -5px; display: flex; z-index: 1; }
+.ranges button { padding: 0 7px; height: 24px; color: var(--ink2); transition: color .25s; }
+.ranges button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+
+.gpu { grid-area: gpu; } .cpu { grid-area: cpu; }
+.gpu, .cpu { align-content: start; gap: 4px 0; }
+.card h2 { display: flex; gap: 6px; white-space: nowrap; color: var(--ink2); min-width: 0; }
+.card h2 b { font-weight: 600; color: var(--ink); } .card h2 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .card h2 em { margin-left: auto; color: var(--ink); flex: none; }
+.duo { display: grid; grid-template-columns: auto auto; justify-content: space-between; color: var(--ink2); white-space: nowrap; }
+.duo > :nth-child(2n) { text-align: right; }
+.big { font-size: var(--num); font-weight: 400; letter-spacing: -.045em; line-height: 1.06; color: var(--ink); } .big small { font-size: 12px; margin-left: 2px; }
+.gpu .kv, .cpu .kv { margin-top: 2px; --cg: 6px; }
+
+.goals { grid-area: goals; min-width: 0; padding: 0 4px; }
+.goals p { display: flex; justify-content: space-between; gap: 12px; line-height: 18px; font-size: 11.5px; white-space: nowrap; }
+.goals p > span { color: var(--ink2); flex: none; white-space: pre; } .goals b { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .goals .off b { color: var(--ink2); }
+
+dialog { color: var(--ink); background: var(--plate); border: 1.5px solid var(--track); border-radius: 18px; corner-shape: bevel; padding: 22px; width: min(400px, calc(100vw - 32px)); font-size: 14px; line-height: 1.6; }
+dialog::backdrop { background: rgba(0, 0, 0, .65); }
+dialog[open], dialog[open]::backdrop { animation: in .28s ease-out; }
+@keyframes in { from { opacity: 0; } }
+dialog h2 { font-size: 17px; font-weight: 600; margin-bottom: 6px; }
+.qr { display: grid; place-items: center; margin: 14px 0; } .qr svg { width: 210px; height: auto; }
+.url { text-align: center; word-break: break-all; margin-bottom: 10px; font-weight: 500; }
+.steps { padding-left: 20px; color: var(--ink2); }
+.acts { display: flex; justify-content: flex-end; gap: 18px; margin-top: 18px; } .acts button { font-weight: 500; padding: 4px 0; color: var(--ink2); } .acts button:first-child { color: var(--ink); }
+.model { view-transition-name: model; } .strip { view-transition-name: strip; } .gpu { view-transition-name: gpu; } .cpu { view-transition-name: cpu; } .goals { view-transition-name: goals; }
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: .5s; animation-timing-function: cubic-bezier(.25, .75, .2, 1); }
+::view-transition-old(*), ::view-transition-new(*) { height: 100%; }
+::view-transition-old(*), ::view-transition-new(*) { animation-duration: .4s; animation-timing-function: ease-in-out; }
+
+.long { --least: max-content; }             /* a screen so small that even the last step is too tall: the page scrolls */
+/* f1 to f10 are set by the script until everything fits one screen: tighten first, then leave out the least needed */
+@media (max-width: 999px), (max-height: 599px) {
+  .f1 { --rg: 4px; --gap: 8px; --pad: 11px; --lv: 16px; }
+  .f1 .model { row-gap: 7px; } .f1 #kvModel, .f1 .ses { padding-top: 6px; } .f1 .svc { padding-top: 6px; } .f1 .sheet { margin-top: 6px; } .f1 .goals p { line-height: 16px; }
+  .f2 .specs { max-height: 15px; padding-right: var(--by); } .f2 { --strip: 100px; }
+  .f3 { --num: 25px; --val: 13px; --rg: 3px; } .f3 .speed { min-height: 104px; }
+  .f4 .row4 { display: none; }
+  .f5 .opt { display: none; } .f5 { --strip: 88px; }
+  .f6 .specs, .f6 .row3 { display: none; }
+  .f7 .speed .kv { display: none; } .f7 { --strip: 72px; } .f7 .speed { min-height: 70px; --kvh: 0px; }
+  .f8 .svc, .f8 #kvModel { display: none; }
+}
+
+@media (max-width: 379px) { body { --cg: 7px; --val: 13px; --pad: 11px; } .kv dd { letter-spacing: -.03em; } .card h2 em.more { display: none; } }
+/* tablets upright */
+@media (min-width: 701px) and (orientation: portrait) {
+  body { --lab: 12.5px; --ll: 16px; --val: 18px; --lv: 23px; --num: 46px; --ring: 4.5px; --cut: 20px; --pad: 21px; --gap: 16px; --rg: 11px; --cg: 18px; padding: 18px 22px; }
+  h1 { font-size: 25px; line-height: 32px; } .big small { font-size: 16px; } .model { gap: 16px 24px; } #kvModel, .ses { padding-top: 15px; }
+  .specs { line-height: 19px; max-height: 57px; } .by { font-size: 13px; line-height: 19px; } .goals p { font-size: 14px; line-height: 25px; } .ring text { font-size: 11.5px; } .ctl button { height: 30px; min-width: 38px; } .svc i { width: 7px; height: 7px; }
+  body.f1 { --rg: 7px; --gap: 13px; --pad: 18px; --lv: 21px; } body.f3 { --num: 38px; --val: 16px; } .speed { min-height: 220px; } body.f3 .speed { min-height: 180px; }
+}
+/* lying down: the model at the left, everything else at the right */
+@media (orientation: landscape) {
+  body { --num: 25px; --val: 13px; --lv: 16px; --pad: 11px; --gap: 8px; --rg: 4px; --cg: 8px; --cut: 12px; --strip: 92px;
+    grid-template: "name svc ctl" max-content "specs specs specs" max-content "note note note" max-content "sheet sheet sheet" minmax(var(--least, 0px), 1fr) / minmax(0, 1fr) auto auto; }
+  h1 { font-size: 16px; line-height: 20px; } .ctl button { height: 20px; } .svc, .f1 .svc { padding: 0; align-self: center; } .specs { max-height: 14px; line-height: 14px; padding-right: var(--by); } .by { line-height: 14px; }
+  .sheet { margin-top: 6px; grid-template: "model strip strip" minmax(max-content, 1fr) "model gpu cpu" max-content "model goals goals" max-content / minmax(0, 1.08fr) minmax(0, .6fr) minmax(0, .6fr); }
+  .model { grid-template-rows: minmax(0, 1fr) auto auto; row-gap: 7px; } .speed { min-height: 108px; } .nomap .speed { min-height: 84px; } #kvModel, .ses { padding-top: 6px; } .goals p { line-height: 16px; font-size: 11px; }
+}
+@media (orientation: landscape) and (max-width: 999px), (orientation: landscape) and (max-height: 599px) {
+  .f1 { --pad: 9px; --gap: 7px; --rg: 2px; --lv: 15px; } .f1 .speed { min-height: 98px; } .f3 { --num: 22px; } .f3 .speed { min-height: 88px; }
+  .f5 { --strip: 76px; } .f7 { --strip: 56px; } .f7 .speed { min-height: 58px; } .f7 .goals p:nth-child(n+2) { display: none; }
+  .f8 #kvModel { display: grid; } .f8 .gpu .kv > :not(.line), .f8 .cpu .kv > :not(.line), .f8 .goals { display: none; } .f9 #kvModel > :nth-child(n+11) { display: none; } .f10 #kvModel, .f10 .ses { display: none; }
+}
+@media (orientation: landscape) and (max-width: 720px) { body { --cg: 5px; --val: 12px; } .nomap .speed { column-gap: 14px; } .svc, .card h2 em.more { display: none; } .s .c > small { margin-left: 4px; } }
+@media (orientation: landscape) and (max-width: 760px) { .model { padding-inline: calc(var(--pad) + 1px); } .s .c > small { margin-left: 4px; } }
+/* desks and large tablets: the model across the top, speed at the left and the expert map at the right */
+@media (min-width: 1000px) and (min-height: 600px) {
+  body { --k: 1; --lab: max(11.5px, calc(clamp(12px, 1.55svh, 18px) * var(--k))); --ll: calc(var(--lab) * 1.3); --val: calc(clamp(16px, 2.4svh, 30px) * var(--k)); --lv: calc(var(--val) * 1.26); --num: calc(clamp(38px, 6.4svh, 88px) * var(--k)); --ring: 4px; --cut: 20px; --pad: calc(clamp(16px, 2.4svh, 28px) * var(--k)); --gap: calc(16px * var(--k)); --rg: calc(clamp(8px, 1.5svh, 18px) * var(--k) * var(--k)); --cg: 20px; --strip: 170px; padding: 16px 22px 18px; }
+  h1 { font-size: 22px; line-height: 30px; } .ctl button { height: 30px; min-width: 36px; padding: 0 9px; } .ctl svg { width: 16px; height: 16px; } .svc, .f1 .svc { gap: 20px; margin-right: 14px; } .svc i { width: 7px; height: 7px; } .specs { column-gap: 18px; line-height: 18px; max-height: 18px; padding-right: var(--by); } .by { font-size: 12px; line-height: 18px; }
+  .sheet { margin-top: 10px; grid-template: "model model model" minmax(max-content, 1fr) "strip gpu cpu" minmax(max-content, 1fr) "goals goals goals" max-content / minmax(0, 1.9fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .model { grid-template: "speed cells map" minmax(0, 1fr) "ses ses ses" auto / minmax(0, .8fr) minmax(0, 1.02fr) minmax(0, 1.7fr); gap: 16px 34px; }
+  .model.nomap { grid-template-columns: minmax(0, .9fr) minmax(0, 2.6fr) 0; } .nomap .speed { margin-right: 34px; }
+  .speed, .nomap .speed { grid-template: auto auto auto auto / minmax(0, 1fr); align-content: space-between; min-height: calc(clamp(190px, 29svh, 400px) * var(--k)); --kvh: calc(var(--ll) + var(--lv) + 14px); }
+  .nomap .speed > *, .nomap #phase, .nomap #heroSub, .nomap .speed .hero, .nomap .speed .kv { grid-area: auto; align-self: auto; --cols: 3; } .hero, .nomap .speed .hero { align-self: center; font-size: min(60cqw, calc((100cqh - 2 * var(--ll) - var(--kvh) - 4px) / .86)); } .nomap .hero small { position: absolute; margin: 0; } .speed .kv { padding-top: 14px; } .model { padding-inline: calc(var(--pad) + 6px); }
+  #kvModel { --cols: 3; border: 0; padding: 0; align-content: space-between; } .nomap #kvModel { --cols: 4; } .ses { padding-top: 13px; --cg: 28px; } .gpu, .cpu { align-content: stretch; grid-template-rows: auto auto 1fr; gap: 8px; } .gpu .kv, .cpu .kv { margin-top: 6px; align-content: space-between; }
+  .ring text { font-size: 11.5px; } .goals p { font-size: calc(var(--lab) * 1.08); line-height: 1.7; } .big small { font-size: calc(var(--lab) * 1.25); } .ranges { top: -4px; }
+  .f1 { --k: .97; } .f2 { --k: .94; } .f3 { --k: .91; } .f4 { --k: .88; } .f5 { --k: .84; --strip: 130px; } .f6 { --k: .8; } .f7 .row4 { display: none; } .f8 .opt { display: none; } .f9 { --k: .72; } .f10 .specs { display: none; }
+}
+@media (min-width: 1000px) and (max-width: 1250px) and (min-height: 600px) { body { --cg: 12px; } .model { column-gap: 22px; } }
+/* at rest (neither the agent nor the model runs): the GPU and the CPU share the whole page */
+.trace { display: none; position: relative; min-height: 0; } .trace canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* between them, on the open ground: a hexagonal dial (60 seconds and the CPU's cores around the time), the network, and a few figures of the computer */
+.mid { display: none; grid-area: mid; view-transition-name: mid; min-width: 0; min-height: 0; --cg: 8px; --rg: 5px; } .rest .mid { display: grid; }
+.dial { grid-area: dial; position: relative; place-self: center; width: var(--dial); aspect-ratio: 2 / 1.7321; container-type: inline-size; display: grid; align-content: center; justify-items: center; text-align: center; }
+.dial canvas, .net canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .dial p { position: relative; color: var(--ink2); white-space: nowrap; font-size: max(9.5px, 6cqw); line-height: 1.35; }
+.time { display: flex; align-items: baseline; gap: 1.2cqw; position: relative; } .dial #secs { color: var(--model); font-size: 8cqw; font-weight: 500; line-height: 1; }
+.dial #clock { color: var(--ink); font-size: 20cqw; font-weight: 300; line-height: 1.02; letter-spacing: -.045em; }
+.net { grid-area: net; position: relative; display: grid; align-content: space-between; min-height: 0; } .net canvas { left: 45%; width: 55%; }
+.net p { position: relative; line-height: var(--ll); white-space: nowrap; color: var(--ink2); } .net b { display: block; color: var(--ink); font-size: var(--val); font-weight: 500; letter-spacing: -.015em; line-height: var(--lv); } .net small { margin-left: 1.5px; }
+#kvMid { grid-area: kv; } #kvMid .line { border: 0; padding: 0; } #kvMid .line dt { color: var(--ink); }
+.rest .mid { --dial: min(46vw, 25svh); grid-template: "dial net" minmax(0, 1fr) "dial kv" auto / auto minmax(0, 1fr); gap: 8px 16px; padding: 2px 4px; }
+.rest .model, .rest .strip { display: none; } .rest .trace { display: block; }
+.rest .sheet { grid-template: "gpu" minmax(0, 1fr) "mid" max-content "cpu" minmax(0, 1fr) "goals" max-content / minmax(0, 1fr); }
+.rest .card { grid-template-rows: auto auto minmax(36px, 1fr) auto; align-content: stretch; gap: 8px 0; padding: calc(var(--pad) + 4px) calc(var(--pad) + 6px); }
+.rest .card .kv { --cols: 4; --rg: 8px; margin: 0; align-content: start; }
+body.rest { --lab: 12px; --ll: 16px; --val: 17px; --lv: 22px; --num: min(8svh, 19vw); --cut: 18px; --ring: 4px; } .rest .big small { font-size: 15px; }
+@media (max-width: 379px) { .rest .conn { font-size: 10.5px; } }
+@media (orientation: portrait) and (max-height: 700px) { .rest .card { grid-template-rows: auto auto minmax(24px, 1fr) auto; gap: 5px 0; padding-block: calc(var(--pad) + 1px); } }
+@media (min-width: 701px) and (orientation: portrait) { body.rest { --lab: 15px; --ll: 20px; --val: 24px; --lv: 31px; --cut: 26px; --ring: 5px; } .rest .mid { gap: 18px 44px; padding: 8px 20px; } .rest .card { gap: 16px 0; } .rest .big small { font-size: 22px; } }
+@media (orientation: landscape) {
+  .rest .by { grid-area: name; align-self: center; margin-right: 14px; }
+  .rest .sheet { grid-template: "gpu mid cpu" minmax(0, 1fr) "goals goals goals" max-content / minmax(0, 1fr) minmax(0, .56fr) minmax(0, 1fr); }
+  .rest .mid { container-type: size; --dial: min(100cqw, 58cqh); grid-template: "dial" auto "net" minmax(0, 1fr) "kv" auto / minmax(0, 1fr); gap: 7px; padding: 4px 2px; } .net b { line-height: 18px; }
+  body.rest { --lab: 11.5px; --ll: 15px; --val: 16px; --lv: 20px; --num: min(18svh, 7.2vw); }
+}
+@media (min-width: 1000px) and (min-height: 600px) {
+  body.rest { --lab: clamp(13px, 1.8svh, 20px); --ll: calc(var(--lab) * 1.35); --val: clamp(19px, 3svh, 36px); --lv: calc(var(--val) * 1.28); --num: min(17svh, 7.6vw); --cut: 28px; --ring: 5px; --pad: clamp(18px, 2.6svh, 32px); }
+  .net b { line-height: var(--lv); } .rest .mid { --rg: 14px; --cg: 14px; padding: 10px 8px; gap: 22px; grid-template-rows: auto minmax(0, .8fr) auto; } .rest .card { gap: 18px 0; } .rest .card .kv { --rg: 14px; } .rest .big small { font-size: calc(var(--lab) * 1.5); }
+}
+@media (orientation: portrait) and (max-height: 760px) { body.rest { --num: min(7svh, 16vw); --val: 15px; --lv: 19px; --pad: 9px; } .rest .card { gap: 4px 0; } .rest .card .kv { --rg: 5px; } .rest .mid { --rg: 2px; gap: 3px 12px; padding-block: 0; } }
+@media (orientation: landscape) and (max-width: 860px) { body.rest { --lab: 10.5px; --val: 14px; --cg: 5px; } }
+@media (orientation: portrait) and (max-height: 800px) { .rest .mid { --dial: min(40vw, 23svh); } #kvMid .opt { display: none; } }
+@media (min-width: 701px) and (orientation: portrait) and (max-height: 1100px) { .rest .mid { --dial: 27vw; --rg: 4px; gap: 6px 32px; padding-block: 0; } .rest .card { gap: 8px 0; } body.rest { --num: 8svh; --val: 21px; --lv: 27px; } }
+@container (max-height: 300px) { #kvMid .opt { display: none; } }
+@media (orientation: portrait) and (max-height: 660px) { .net p { display: flex; align-items: baseline; gap: 5px; } .net canvas { left: 60%; width: 40%; } }
+@container (max-height: 272px) { .net p { display: flex; align-items: baseline; gap: 5px; } .net canvas { left: 62%; width: 38%; } }
+@media (orientation: landscape) and (max-width: 1100px) { .rest .mid { --cg: 5px; } }
+/* between the model's page and the page at rest: the frames and the large figures of the two cards grow or shrink with them; what else they hold travels along at its own size and, like the rest of the page, fades out before the new fades in */
+html[data-view] .gpu, html[data-view] .cpu { view-transition-name: none; } html[data-view] .big .num, html[data-view] .big small { display: inline-block; } html[data-view] .svc { view-transition-name: svc; } html[data-view] .by { view-transition-name: by; }
+html[data-view] #ringGpu { view-transition-name: gpu-ring; } html[data-view] .gpu h2 { view-transition-name: gpu-head; } html[data-view] .gpu .duo { view-transition-name: gpu-duo; } html[data-view] #gpuUtil .num { view-transition-name: gpu-util; } html[data-view] #gpuPower .num { view-transition-name: gpu-power; } html[data-view] #gpuUtil small { view-transition-name: gpu-unit; } html[data-view] #gpuPower small { view-transition-name: gpu-watt; } html[data-view] .gpu .trace { view-transition-name: gpu-trace; } html[data-view] .gpu .kv { view-transition-name: gpu-kv; }
+html[data-view] #ringCpu { view-transition-name: cpu-ring; } html[data-view] .cpu h2 { view-transition-name: cpu-head; } html[data-view] .cpu .duo { view-transition-name: cpu-duo; } html[data-view] #cpuUtil .num { view-transition-name: cpu-util; } html[data-view] #cpuPower .num { view-transition-name: cpu-power; } html[data-view] #cpuUtil small { view-transition-name: cpu-unit; } html[data-view] #cpuPower small { view-transition-name: cpu-watt; } html[data-view] .cpu .trace { view-transition-name: cpu-trace; } html[data-view] .cpu .kv { view-transition-name: cpu-kv; }
+html[data-view]::view-transition-group(*) { animation-duration: 1.1s; animation-timing-function: cubic-bezier(.45, 0, .15, 1); }
+html[data-view]::view-transition-old(*), html[data-view]::view-transition-new(*) { animation-timing-function: ease-in-out; animation-fill-mode: both; }
+html[data-view]::view-transition-old(*) { animation-duration: .36s; } html[data-view]::view-transition-new(*) { animation-duration: .72s; animation-delay: .34s; }
+html[data-view]::view-transition-old(root), html[data-view]::view-transition-new(root), html[data-view]::view-transition-old(svc), html[data-view]::view-transition-new(svc), html[data-view]::view-transition-old(gpu-ring), html[data-view]::view-transition-old(gpu-util), html[data-view]::view-transition-old(gpu-power), html[data-view]::view-transition-old(gpu-unit), html[data-view]::view-transition-old(gpu-watt), html[data-view]::view-transition-old(cpu-ring), html[data-view]::view-transition-old(cpu-util), html[data-view]::view-transition-old(cpu-power), html[data-view]::view-transition-old(cpu-unit), html[data-view]::view-transition-old(cpu-watt), html[data-view]::view-transition-new(gpu-ring), html[data-view]::view-transition-new(gpu-util), html[data-view]::view-transition-new(gpu-power), html[data-view]::view-transition-new(gpu-unit), html[data-view]::view-transition-new(gpu-watt), html[data-view]::view-transition-new(cpu-ring), html[data-view]::view-transition-new(cpu-util), html[data-view]::view-transition-new(cpu-power), html[data-view]::view-transition-new(cpu-unit), html[data-view]::view-transition-new(cpu-watt) { animation-duration: .8s; animation-delay: .15s; }
+html[data-view]::view-transition-old(gpu-head), html[data-view]::view-transition-old(gpu-duo), html[data-view]::view-transition-old(gpu-trace), html[data-view]::view-transition-old(gpu-kv), html[data-view]::view-transition-old(cpu-head), html[data-view]::view-transition-old(cpu-duo), html[data-view]::view-transition-old(cpu-trace), html[data-view]::view-transition-old(cpu-kv), html[data-view]::view-transition-new(gpu-head), html[data-view]::view-transition-new(gpu-duo), html[data-view]::view-transition-new(gpu-trace), html[data-view]::view-transition-new(gpu-kv), html[data-view]::view-transition-new(cpu-head), html[data-view]::view-transition-new(cpu-duo), html[data-view]::view-transition-new(cpu-trace), html[data-view]::view-transition-new(cpu-kv) { width: auto; height: auto; }
+html[data-view]::view-transition-old(gpu-util), html[data-view]::view-transition-old(gpu-power), html[data-view]::view-transition-old(gpu-unit), html[data-view]::view-transition-old(gpu-watt), html[data-view]::view-transition-old(cpu-util), html[data-view]::view-transition-old(cpu-power), html[data-view]::view-transition-old(cpu-unit), html[data-view]::view-transition-old(cpu-watt), html[data-view]::view-transition-new(gpu-util), html[data-view]::view-transition-new(gpu-power), html[data-view]::view-transition-new(gpu-unit), html[data-view]::view-transition-new(gpu-watt), html[data-view]::view-transition-new(cpu-util), html[data-view]::view-transition-new(cpu-power), html[data-view]::view-transition-new(cpu-unit), html[data-view]::view-transition-new(cpu-watt) { width: auto; height: 100%; } html[data-view]::view-transition-old(gpu-power), html[data-view]::view-transition-old(cpu-power), html[data-view]::view-transition-new(gpu-power), html[data-view]::view-transition-new(cpu-power) { left: auto; right: 0; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="air" aria-hidden="true"><canvas class="glow" id="glow0"></canvas><canvas class="glow" id="glow1"></canvas><canvas id="lines"></canvas></div>
+<header>
+  <div class="name"><h1 id="name">—</h1><span class="conn" id="conn"></span></div>
+  <p class="specs" id="specs"></p>
+  <a class="by" href="https://vertexstudio.au" target="_blank" rel="noopener"><b>Vertex Studio</b> Presents</a>
+  <ul class="svc" id="services" data-t-aria="programs"></ul>
+  <div class="ctl">
+    <button id="phoneBtn" type="button" hidden data-t="phoneBtn"></button>
+    <button id="fsBtn" type="button" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path id="fsIcon" d=""/></svg></button>
+    <button id="lang" type="button"></button>
+    <button id="theme" type="button" data-t-aria="theme" data-t-title="theme"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor" stroke="none"/></svg></button>
+  </div>
+</header>
+<div class="note" id="note" role="status" hidden></div>
+
+<main class="sheet">
+  <section class="card model" id="modelCard" data-t-aria="model">
+    <svg class="ring" id="ringModel" aria-hidden="true"></svg>
+    <div class="speed">
+      <p class="say" id="phase"></p>
+      <div class="hero" id="hero">—</div>
+      <p class="say" id="heroSub"></p>
+      <dl class="kv" id="kvSpeed"></dl>
+    </div>
+    <div class="map" id="mapBox"><div><canvas id="map" role="img"></canvas></div><p id="mapCap"></p></div>
+    <dl class="kv" id="kvModel"></dl>
+    <div class="ses" id="sessions" data-t-aria="sessions"></div>
+  </section>
+
+  <section class="strip" id="strip" data-t-aria="stripTitle">
+    <canvas id="chart" role="img" tabindex="0"></canvas>
+    <p class="lane" id="lane0"></p><p class="lane" id="lane1"></p>
+    <div class="ranges" role="group" data-t-aria="range">
+      <button type="button" data-range="60" data-t="r60"></button><button type="button" data-range="300" data-t="r300"></button><button type="button" data-range="900" data-t="r900"></button>
+    </div>
+  </section>
+
+  <section class="card gpu" data-t-aria="gpu">
+    <svg class="ring" id="ringGpu" aria-hidden="true"></svg>
+    <h2><b data-t="gpu"></b><span id="gpuName"></span><em id="gpuTemp"></em></h2>
+    <div class="duo"><p id="gpuCapL"></p><p id="gpuCapR"></p><div class="big" id="gpuUtil">—</div><div class="big" id="gpuPower">—</div></div>
+    <div class="trace"><canvas id="traceGpu" role="img"></canvas></div>
+    <dl class="kv" id="kvGpu"></dl>
+  </section>
+  <section class="mid" data-t-aria="computer">
+    <div class="dial"><canvas id="dial" role="img"></canvas><p id="coresCap"></p><div class="time"><p id="clock"></p><p id="secs"></p></div><p id="date"></p></div>
+    <div class="net"><canvas id="net" role="img"></canvas><p><span data-t="netDown"></span><b id="netDown">—</b></p><p><span data-t="netUp"></span><b id="netUp">—</b></p></div>
+    <dl class="kv" id="kvMid"></dl>
+  </section>
+  <section class="card cpu" data-t-aria="cpuCard">
+    <svg class="ring" id="ringCpu" aria-hidden="true"></svg>
+    <h2><b>CPU</b><span id="cpuName"></span><em class="more" id="cpuThreads"></em></h2>
+    <div class="duo"><p id="cpuCapL"></p><p id="cpuCapR"></p><div class="big" id="cpuUtil">—</div><div class="big" id="cpuPower">—</div></div>
+    <div class="trace"><canvas id="traceCpu" role="img"></canvas></div>
+    <dl class="kv" id="kvCpu"></dl>
+  </section>
+
+  <section class="goals" id="goals" data-t-aria="goals"></section>
+</main>
+
+<dialog id="phoneDlg" aria-labelledby="phoneTitle">
+  <h2 id="phoneTitle" data-t="phoneTitle"></h2>
+  <p id="phoneState"></p>
+  <div class="qr" id="phoneQr"></div>
+  <p class="url" id="phoneUrl"></p>
+  <ol class="steps" id="phoneSteps" hidden><li data-t="step1"></li><li data-t="step2"></li><li data-t="step3"></li></ol>
+  <div class="acts"><button id="phoneToggle" type="button"></button><button id="phoneClose" type="button" data-t="close"></button></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const put = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+
+// ---- every word on the page, in both languages ----
+const STR = {
+  zh: {
+    title: "Hive 仪表盘", connecting: "正在连接", reconnecting: "重连中",
+    phoneBtn: "手机", fullscreen: "全屏", exitFullscreen: "退出全屏", theme: "切换深色/浅色", langBtn: "EN", langSwitch: "Switch to English",
+    model: "模型", gpu: "显卡", cpuCard: "CPU 和内存", programs: "程序状态", range: "走势图时间范围", sessions: "正在用模型的会话", goals: "目标",
+    r60: "1 分", r300: "5 分", r900: "15 分", stripTitle: "走势",
+    offline: "离线", noServer: "模型没有运行", loading: "正在载入", idle: "空闲", prefill: "读提示", generating: "生成中",
+    writing: "生成中", thinking: "思考中", answering: "回答中", tool: "调用工具", together: (n) => `${n} 个会话合计`,
+    reply: (n) => `本次 ${n} token`, promptOf: (n) => `共 ${n} token`, lastAgo: (a) => `上次，${a}`, noRequests: "还没有请求",
+    ago: (s) => s < 60 ? `${Math.max(1, Math.round(s))} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分钟前` : `${Math.round(s / 3600)} 小时前`,
+    peak: "峰", avg: "均", best: "最快", avgAll: "总均速", eff: "能效",
+    prefillRate: "预填", ttft: "首字", last: "上次输出", took: "上次用时", hit: "命中", accept: "接受", perStep: "每步", up: "运行",
+    reqs: "请求", out: "输出", read: "读入", reused: "复用", reuseRate: "复用率", queue: "排队", stall: "最长停顿",
+    experts: (a, b) => a >= b ? `${fmt(b)} 专家全在显存` : `${fmt(a)} / ${fmt(b)} 专家在显存`,
+    mapAria: (n, per) => `专家热力图：${n} 格，每格约 ${per} 个专家，越亮越忙；空心格不在显存`,
+    vram: "显存", pExperts: "专家", pKv: "KV", pOther: "其他", bus: "带宽", core: "核心", mem: "显频", power: "功耗", link: "PCIe", linkV: (g, w) => `${g}×${w}`, rxtx: "收 / 发", load: "占用率", used: "已用", free: "空闲", of: (n) => `上限 ${n}`, noGpu: "读不到数据",
+    ram: "内存", pModel: "模型", ramExp: "专家", parked: "会话缓存", topCore: "最忙核", mCores: "模型用", cores: "核", diskR: "读盘", diskW: "写盘", diskW1: "写盘", traceAria: "占用率走势", computer: "这台电脑", netDown: "下载", netUp: "上传", onAc: "接电源", onBattery: "用电池", diskFree: "C 盘余", upFor: "开机", coresCap: (n) => `${n} 核占用`, clockRate: "主频", top: "最忙", ping: "延迟", pingTo: "到路由器", conns: "连接", dialAria: (n, top) => `秒针刻度和 ${n} 个 CPU 核心的占用，最忙的 ${top}%`, netAria: "最近一分钟的下载和上传", threads: "线程",
+    sQueue: "排队", sTools: "跑工具", secs: (n) => n < 100 ? `${n} 秒` : `${Math.round(n / 60)} 分`, none: "没有会话在用模型", more: (n) => `还有 ${n} 个`,
+    toCompact: "距压缩", state: "状态", line: "压缩线", most: "上限", room: "还剩", toLine: "距压缩", left: "余", ctx: "上下文", past: "! 过压缩线", compactAt: (n) => `自动压缩线 ${n}`, ctxUsed: (i) => `会话 ${i} 的上下文`,
+    pleRam: "PLE 在内存", pleSsd: "PLE 在 SSD", cache: (r, d) => `缓存 ${r} + ${d} 盘`, reserve: (n) => `预留 ${n}`, vision: "视觉",
+    goalN: (i) => `目标 ${i}`, round: (n) => `第 ${n} 轮`, rounds: (n) => `共 ${n} 轮`, gPaused: "已暂停", gTime: "到时间上限", gDone: "已完成", resumed: (n) => `续跑 ${n}`,
+    limit: (h) => `${h} 时`,
+    span: (d, h, m) => d ? `${d}天${h}时` : h ? `${h}时${m}分` : `${m}分`,
+    big: (n) => n >= 1e8 ? `${fmt(n / 1e8, 2)}亿` : n >= 1e7 ? `${fmt(n / 1e4)}万` : n >= 1e4 ? `${fmt(n / 1e4, 1)}万` : fmt(n),
+    sModel: "模型", running: "运行中", notRunning: "没在运行", speed: "速度", back: (n) => `-${n} 分`, backS: (n) => `-${n} 秒`, now: "现在", noData: "无数据",
+    chartAria: "速度、显卡占用、CPU 占用走势图，用左右方向键查看每个时间点",
+    phoneTitle: "在手机上看", phoneOn: "手机访问已开启。同一 WiFi 下的手机、平板都能打开下面的地址。", phoneNoNet: "手机访问已开启，但没找到 WiFi 或网线连接。连上后十几秒内会自动生效。",
+    phoneOff: "手机访问已关闭，现在只有这台电脑能打开看板。", phoneFail: "切换失败：看板服务没有响应。",
+    step1: "手机连上和这台电脑同一个 WiFi。", step2: "用手机相机扫二维码，或在手机浏览器里输入上面的地址。可以添加到主屏幕。", step3: "想让手机一直亮着显示：接上充电器，把手机设成充电时不锁屏。",
+    phoneTurnOff: "关闭手机访问", phoneTurnOn: "开启手机访问", close: "完成",
+    stoppedLocal: "Hive 已经停止。双击 Hive-Dashboard.bat 可以重新打开。", stoppedRemote: "连不上电脑：Hive 停了、手机访问被关闭，或者电脑睡眠了。恢复后会自动重连。",
+  },
+  en: {
+    title: "Hive Dashboard", connecting: "connecting", reconnecting: "reconnecting",
+    phoneBtn: "Phone", fullscreen: "Full screen", exitFullscreen: "Exit full screen", theme: "Switch dark/light", langBtn: "中", langSwitch: "切换到中文",
+    model: "Model", gpu: "GPU", cpuCard: "CPU and memory", programs: "Programs", range: "Chart time range", sessions: "Sessions using the model", goals: "Goals",
+    r60: "1 min", r300: "5 min", r900: "15 min", stripTitle: "Trends",
+    offline: "Offline", noServer: "Model not running", loading: "Loading", idle: "Idle", prefill: "Reading", generating: "Generating",
+    writing: "Writing", thinking: "Thinking", answering: "Answering", tool: "Tool call", together: (n) => `${n} sessions combined`,
+    reply: (n) => `${n} tokens so far`, promptOf: (n) => `of ${n} tokens`, lastAgo: (a) => `last, ${a}`, noRequests: "No requests yet",
+    ago: (s) => s < 60 ? `${Math.max(1, Math.round(s))} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`,
+    peak: "peak", avg: "avg", best: "Best", avgAll: "Mean", eff: "Per J",
+    prefillRate: "Prefill", ttft: "First tok", last: "Last out", took: "Last took", hit: "Hit rate", accept: "Accept", perStep: "Per step", up: "Uptime",
+    reqs: "Requests", out: "Output", read: "Input", reused: "Reused", reuseRate: "Reuse", queue: "Queue", stall: "Max stall",
+    experts: (a, b) => a >= b ? `all ${fmt(b)} experts in VRAM` : `${fmt(a)} / ${fmt(b)} in VRAM`,
+    mapAria: (n, per) => `Expert heat map: ${n} cells of about ${per} experts, brighter is busier; hollow cells are not in VRAM`,
+    vram: "VRAM", pExperts: "Experts", pKv: "KV", pOther: "Other", bus: "Bus", core: "Core", mem: "Memory", power: "Power", link: "PCIe", linkV: (g, w) => `${g}×${w}`, rxtx: "Rx / Tx", load: "Load", used: "In use", free: "Free", of: (n) => `max ${n}`, noGpu: "no data",
+    ram: "RAM", pModel: "Model", ramExp: "Experts", parked: "Cache", topCore: "Top core", mCores: "Cores", cores: "cores", diskR: "Disk R", diskW: "W", diskW1: "Disk W", traceAria: "Load over time", computer: "This computer", netDown: "Down", netUp: "Up", onAc: "On AC", onBattery: "Battery", diskFree: "C: free", upFor: "Up for", coresCap: (n) => `${n} core load`, clockRate: "Clock", top: "Busiest", ping: "Ping", pingTo: "to the router", conns: "Conns", dialAria: (n, top) => `Seconds, and the load of ${n} CPU cores; the busiest at ${top}%`, netAria: "Download and upload over the last minute", threads: "Threads",
+    sQueue: "Waiting", sTools: "Tools", secs: (n) => n < 100 ? `${n} s` : `${Math.round(n / 60)} min`, none: "No session is using the model", more: (n) => `${n} more`,
+    toCompact: "left", state: "State", line: "Limit", most: "Max", room: "Left", toLine: "Left", ctx: "Context", left: "left", past: "! past limit", compactAt: (n) => `Auto-compaction at ${n}`, ctxUsed: (i) => `Context of session ${i}`,
+    pleRam: "PLE in RAM", pleSsd: "PLE on SSD", cache: (r, d) => `cache ${r} + ${d} disk`, reserve: (n) => `reserve ${n}`, vision: "vision",
+    goalN: (i) => `Goal ${i}`, round: (n) => `round ${n}`, rounds: (n) => `${n} rounds`, gPaused: "paused", gTime: "time limit", gDone: "done", resumed: (n) => `resumed ${n}×`,
+    limit: (h) => `${h} h`,
+    span: (d, h, m) => d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`,
+    big: (n) => n >= 1e9 ? `${fmt(n / 1e9, 2)}B` : n >= 1e6 ? `${fmt(n / 1e6, 1)}M` : n >= 1e4 ? `${fmt(n / 1e3, n >= 1e5 ? 0 : 1)}K` : fmt(n),
+    sModel: "Model", running: "running", notRunning: "not running", speed: "Speed", back: (n) => `-${n}m`, backS: (n) => `-${n}s`, now: "now", noData: "no data",
+    chartAria: "Speed, GPU load and CPU load over time; use the left and right arrow keys to read each point",
+    phoneTitle: "View on your phone", phoneOn: "Phone access is on. Phones and tablets on the same Wi-Fi can open the address below.", phoneNoNet: "Phone access is on, but no Wi-Fi or wired connection was found. It starts about ten seconds after you connect.",
+    phoneOff: "Phone access is off. Only this computer can open the dashboard.", phoneFail: "Couldn't switch: the dashboard server didn't respond.",
+    step1: "Connect the phone to the same Wi-Fi as this computer.", step2: "Scan the code with the phone's camera, or type the address into its browser. You can add it to the home screen.", step3: "To keep the phone on as a display, plug it in and set it not to lock while charging.",
+    phoneTurnOff: "Turn off phone access", phoneTurnOn: "Turn on phone access", close: "Done",
+    stoppedLocal: "Hive has stopped. Double-click Hive-Dashboard.bat to start it again.", stoppedRemote: "Can't reach the computer: Hive has stopped, phone access is off, or the computer is asleep. It reconnects by itself.",
+  },
+};
+let lang = localStorage.getItem("dash-lang") || (/^zh/i.test(navigator.language) ? "zh" : "en");
+const tr = (key, ...a) => { const v = STR[lang][key]; return typeof v === "function" ? v(...a) : v; };
+const fmt = (n, d = 0) => n == null || Number.isNaN(n) ? "—" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+const kn = (n) => n == null ? null : n >= 1e6 ? `${fmt(n / 1e6, 1)}M` : n >= 1e4 ? `${fmt(n / 1e3, n >= 1e5 ? 0 : 1)}K` : fmt(n);
+const kc = (n) => n >= 1024 ? `${fmt(n / 1024, n < 10240 ? 1 : 0)}K` : fmt(n);      // context sizes count in 1024s, like the server
+const pct = (v) => v == null ? null : v <= 1 ? v * 100 : v;                          // a share given as 0..1 or as a percentage
+const rate = (v) => v < 0.05 ? "0" : v >= 1000 ? `${fmt(v / 1000, 1)}G` : fmt(v, v < 10 ? 1 : 0);      // MB/s, or GB/s with a G
+const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hourCycle: "h23" });
+const days = (sec) => { const m = Math.floor(sec / 60), h = Math.floor(m / 60); return tr("span", Math.floor(h / 24), h % 24, m % 60); };
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+// ---- motion ----
+// Everything that moves follows its target on a critically damped spring: new values arrive once a second, and a spring
+// carries its speed over from one to the next, so nothing starts and stops with each update. One loop drives it all; each
+// part says when it next has something new to show, and the loop rests in between (and while the page is hidden).
+const movers = new Set();                  // step(now, dt) -> ms until it wants to be drawn again, or Infinity
+let timer = 0, frame = 0;
+function wake() { if (!frame && !document.hidden) { clearTimeout(timer); frame = requestAnimationFrame(move); } }
+function move(now) {
+  frame = 0;
+  let next = Infinity;
+  for (const m of movers) {
+    const gone = now - m.last;
+    if (gone < m.wait - 3) { next = Math.min(next, m.wait - gone); continue; }
+    m.last = now; m.wait = Math.max(15, m.step(now, Math.min(0.1, Math.max(0, gone / 1000)))); next = Math.min(next, m.wait);
+  }
+  if (next === Infinity || frame || document.hidden) return;             // (a step may have asked for the next frame itself)
+  clearTimeout(timer);
+  if (next < 20) frame = requestAnimationFrame(move); else timer = setTimeout(wake, next - 6);
+}
+function mover(step) { const m = { step, last: 0, wait: 0 }; movers.add(m); return () => { if (m.wait === Infinity) m.last = performance.now() - 8; m.wait = 0; wake(); }; }
+const view = { w: innerWidth, h: innerHeight };       // asking the window itself forces a layout
+const queue = new Map(), queueOn = mover(() => { if (!queue.size) return Infinity; const [[key, job]] = queue; queue.delete(key); job(); return queue.size ? 0 : Infinity; });
+function later(key, job) { queue.set(key, job); queueOn(); }
+// sizes are told by the browser when they change; asking for them in the middle of an update would force a layout each time
+const box = new Map(), sizer = new ResizeObserver((list) => { for (const { target: el } of list) { measure(el); box.get(el).changed(); } });
+function measure(el) { const b = box.get(el); b.W = el.clientWidth; b.H = el.clientHeight; b.cs = null; }
+function watch(el, changed) { box.set(el, { W: 0, H: 0, cs: null, changed }); measure(el); sizer.observe(el); }
+const styled = (el) => { const b = box.get(el); return b.cs || (b.cs = getComputedStyle(el)); };
+class Spring {
+  constructor(x, rate = 5, eps = 0.01) { this.x = this.to = x; this.v = 0; this.rate = rate; this.eps = eps; }
+  jump(x) { this.x = this.to = x; this.v = 0; }
+  get busy() { return this.x !== this.to || this.v !== 0; }
+  step(dt) {
+    if (!this.busy) return false;
+    const w = this.rate, d = this.x - this.to, n = this.v + w * d, e = Math.exp(-w * dt);
+    this.x = this.to + (d + n * dt) * e; this.v = (this.v - w * n * dt) * e;
+    if (still.matches || (Math.abs(this.x - this.to) < this.eps && Math.abs(this.v) < this.eps * 4)) this.jump(this.to);
+    return true;
+  }
+}
+// a change that rearranges the page fades over instead of snapping
+// (view: the page turns from the model's to the one at rest or back, which has its own, slower choreography)
+let turning = null;
+function swap(change, view) {
+  if (!document.startViewTransition || still.matches || document.hidden) return change();
+  const root = document.documentElement;
+  if (view) root.dataset.view = ""; else delete root.dataset.view;
+  const t = turning = document.startViewTransition(change), done = () => { if (turning === t) { turning = null; delete root.dataset.view; } };
+  t.ready.catch(() => {}); t.finished.then(done, done);
+}
+
+// ---- numbers: a digit that changes fades over to the new one where it stands; nothing moves ----
+class Digit {
+  constructor(d) { this.el = put("span", null, "d"); this.on = put("span", d); this.off = put("span"); this.off.style.opacity = 0; this.el.append(this.on, this.off); this.to = d; }
+  turn(d, jump) {
+    if (d === this.to) return;
+    const now = this.off, old = this.on;
+    this.to = d; this.on = now; this.off = old;
+    now.textContent = d; now.style.opacity = 1; old.style.opacity = 0;
+    for (const a of this.plays || []) a.cancel();
+    this.plays = jump || still.matches || document.hidden || !now.animate ? null : [old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-in-out" }), now.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-in-out" })];
+  }
+}
+const fade = (el, ms = 420) => { if (!still.matches && !document.hidden && el.animate) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: "ease-out" }); };
+let wide = null;                          // a digit's and a point's width, in em
+function widths() {
+  if (wide || !document.fonts.check('500 14px "Geist"')) return wide || [0.6, 0.26];
+  const e = document.body.appendChild(put("span")); e.style.cssText = "position:absolute;visibility:hidden;font:500 100px Geist;letter-spacing:0;font-variant-numeric:tabular-nums";
+  const of = (c) => { e.textContent = c.repeat(10); return e.getBoundingClientRect().width / 1000; }; wide = [of("0"), of(".")]; e.remove(); return wide;
+}
+class Num {                                // "1,234.5", its places counted from the point so that a longer number keeps its digits
+  constructor(text, least = 0) { this.least = least; this.room = this.at = 0; this.el = put("span", null, least ? "num steady" : "num"); this.el.setAttribute("role", "img"); this.places = new Map(); this.set(text, true); }
+  set(text, jump) {
+    const [int, dec] = text.split("."), want = [...int].map((c, i) => [int.length - i, c]);
+    if (dec != null) { want.push([0, "."]); [...dec].forEach((c, i) => want.push([-1 - i, c])); }
+    this.el.setAttribute("aria-label", text);
+    if (this.least) {
+      const digits = Math.max(this.least, text.replace(/\D/g, "").length), marks = text.length - text.replace(/[^\d]/g, "").length, room = digits + marks / 2, t = performance.now();
+      if (room >= this.room || t - this.at > 45000) { if (room !== this.room) {
+          const old = this.el.style.minWidth, now = `${(digits * widths()[0] + marks * widths()[1] - (digits + marks) * 0.026).toFixed(3)}em`;
+          this.el.style.minWidth = now; if (old && !still.matches) this.el.animate([{ minWidth: old }, { minWidth: now }], { duration: 400, easing: "ease-out" });
+        }
+        this.room = room; this.at = t;
+      }
+    }
+    const keep = new Set(want.map(([k]) => k));
+    for (const [k, p] of this.places) if (!keep.has(k)) { (p.el || p).remove(); this.places.delete(k); }
+    want.forEach(([k, c], i) => {
+      const digit = c >= "0" && c <= "9";
+      let p = this.places.get(k);
+      if (!p) { p = digit ? new Digit(+c) : put("span", c); this.places.set(k, p); this.el.insertBefore(p.el || p, this.el.children[i] || null); if (!jump) fade(p.el || p); }
+      else if (digit) p.turn(+c, jump);
+    });
+  }
+}
+// say(element, "21.4 / 23.9", unit): its digits change on their own; when the wording around them changes, the new text fades in
+const texts = new WeakMap();
+function say(el, text, unit = "", jump = false, steady = el.tagName === "DD" || !!el.dataset.steady) {
+  text = String(text);
+  let t = texts.get(el);
+  if (t && t.text === text && t.unit === unit) return;
+  const parts = text.split(/(\d[\d,]*(?:\.\d+)?)/), frame = parts.filter((p, i) => !(i % 2)).join("#") + "|" + unit;
+  if (t && t.frame === frame) parts.forEach((p, i) => { if (i % 2) t.nums[i >> 1].set(p, jump); });
+  else {
+    if (t && !jump) fade(el);
+    t = { frame, nums: [] }; el.textContent = "";
+    parts.forEach((p, i) => {
+      if (!p) return;
+      if (i % 2) { const n = new Num(p, !steady ? 0 : unit === "%" && i === parts.length - 2 ? 2 : 1); t.nums.push(n); el.append(n.el); }
+      else el.append(el.tagName === "DD" && /[一-鿿]| \/ /.test(p) ? put("small", p) : p);
+    });
+    if (unit) el.append(put("small", unit));
+    texts.set(el, t);
+  }
+  t.text = text; t.unit = unit;
+}
+const roll = (el, value, unit = "") => say(el, value == null ? "—" : fmt(value), value == null ? "" : unit);
+const plain = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+
+// ---- the frame of a card: chamfered, and a gauge ----
+// Arcs of the frame, each { from, size (shares of the whole frame, clockwise from `start`), back, segs: [[share, class]],
+// redline, no }. `back` fills the arc from its far end, so two halves can both rise from the foot of the card.
+const SHIFT_THRESHOLD = 0.95;
+const frames = {};
+const frameOn = mover((now, dt) => {
+  let busy = false;
+  for (const f of Object.values(frames)) {
+    for (const p of f.parts.values()) {
+      if (p.x) { if (p.x.step(dt) | p.y.step(dt)) { p.el.setAttribute("transform", `translate(${p.x.x.toFixed(2)} ${p.y.x.toFixed(2)})`); busy = busy || p.x.busy || p.y.busy; } continue; }
+      if (p.a.step(dt) | p.b.step(dt)) { dash(f, p); busy = busy || p.a.busy || p.b.busy; }
+    }
+  }
+  return busy ? 0 : Infinity;
+});
+function dash(f, p) {
+  const a = p.a.x, b = Math.max(a, p.b.x);
+  const from = p.blocks && p.back ? Math.max(a, p.limit) : a, to = p.blocks && !p.back ? Math.min(b, p.limit) : b;
+  p.el.style.strokeDasharray = to - from < 0.05 ? `0 ${f.len * 2}` : `0 ${from.toFixed(2)} ${(to - from).toFixed(2)} ${f.len * 2}`;
+  if (p.blocks) light(p, p.back ? p.limit - a : b - p.limit);
+}
+// the red: one block after the other, as far as the gauge reaches into it; at the very top they flash, more the further up
+function light(p, over) {
+  p.blocks.forEach((o, k) => {
+    const lit = over > p.pitch * (k + (o.lit ? 0.12 : 0.5)), flash = lit && p.hot && !still.matches;
+    if (lit !== o.lit) { o.lit = lit; o.el.classList.toggle("lit", lit); if (!lit && o.play) { o.play.cancel(); o.play = null; } }
+    if (flash && !o.play) {
+      o.play = o.el.animate([{ opacity: 1 }, { opacity: 1 - 0.8 * ((k + 1) / p.blocks.length) }, { opacity: 1 }], { duration: 1100, iterations: Infinity, easing: "ease-in-out" });
+      o.play.startTime = k * 40 - 1100;                        // on the page's own time, so that all of them keep step
+    } else if (!flash && o.play && !o.ending) {                // it ends with the flash it is in
+      const play = o.play; o.ending = true; play.effect.updateTiming({ iterations: (play.effect.getComputedTiming().currentIteration || 0) + 1 });
+      play.finished.then(() => { if (o.play === play) o.play = null; }, () => {}).then(() => { o.ending = false; });
+    }
+  });
+}
+function bare(p) { for (const o of p.blocks || []) o.el.remove(); p.blocks = null; }
+function outline(W, H, i, cut, foot) {      // a chamfered rectangle with softened corners, clockwise from the middle of the top (or the foot)
+  const c = cut - i * 0.586, v = [[W - i - c, i], [W - i, i + c], [W - i, H - i - c], [W - i - c, H - i], [i + c, H - i], [i, H - i - c], [i, i + c], [i + c, i]];
+  const soft = Math.min(c * 0.64, (Math.min(W, H) - 2 * (i + c)) / 2);
+  const pts = foot ? [...v.slice(4), ...v.slice(0, 4)] : v, start = foot ? [W / 2, H - i] : [W / 2, i], step = (p, q, d) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [p[0] + ((q[0] - p[0]) / l) * d, p[1] + ((q[1] - p[1]) / l) * d]; };
+  let d = `M${start}`;
+  pts.forEach((p, k) => { const a = step(p, k ? pts[k - 1] : start, soft), b = step(p, k < 7 ? pts[k + 1] : start, soft); d += `L${a}Q${p} ${b}`; });
+  return { d: `${d}Z`, topWidth: W - 2 * (i + c + soft) };
+}
+function frameOf(id, arcs, foot = false) {
+  const svg = $(id), { W, H } = box.get(svg);
+  if (!W || !H) return;
+  const f = frames[id] || (frames[id] = { parts: new Map(), size: "", sig: "", plate: svg.appendChild(svgEl("path", { class: "plate" })) });
+  const cs = styled(svg), w = parseFloat(cs.strokeWidth) || 3, cut = parseFloat(cs.getPropertyValue("--cut")) || 12, size = [W, H, w, cut].join(), fresh = f.size !== size;
+  if (fresh) {
+    f.size = size; Object.assign(f, outline(W, H, w / 2, cut, foot)); f.path = svgEl("path", { d: f.d }); { const len = f.path.getTotalLength(), r = f.len ? len / f.len : 1; f.len = len; for (const p of f.parts.values()) if (p.a) for (const q of [p.a, p.b]) { q.x *= r; q.to *= r; q.v *= r; } }
+    f.plate.setAttribute("d", f.d);
+    for (const p of f.parts.values()) if (!p.x) p.el.setAttribute("d", f.d);
+  }
+  const sig = JSON.stringify(arcs) + size;
+  if (f.sig === sig) return;
+  f.sig = sig;
+  const seen = new Set(), numbered = arcs.length > 1 && arcs[0].no != null, gap = arcs.length < 2 ? 0 : numbered ? w * 2 + 13 : w * 2.4;
+  // On a split or merge, bind every segment to its new scale before the next paint.
+  const layout = arcs.map(arc => arc.no ?? "-").join(",");
+  const regroup = f.layout != null && f.layout !== layout;
+  f.layout = layout;
+  const draw = (key, cls, a, b, foot) => {
+    let p = f.parts.get(key);
+    if (!p) { p = { el: svgEl("path", { d: f.d }), a: new Spring(foot ?? a, 4.5, 0.04), b: new Spring(foot ?? b, 4.5, 0.04) }; svg.append(p.el); f.parts.set(key, p); dash(f, p); }
+    if (p.el.getAttribute("class") !== cls) p.el.setAttribute("class", cls);
+    p.a.to = a; p.b.to = b;
+    if (regroup || (fresh && numbered)) { p.a.jump(a); p.b.jump(b); }
+    if (fresh || regroup) dash(f, p);
+    seen.add(key);
+    return p;
+  };
+  // Numbered pairs rise in parallel. An unpaired session owns the straight top edge.
+  const top = numbered && arcs.length % 2 ? f.topWidth : 0;
+  const side = (f.len - top) / 2;
+  const place = arcs.map((arc, k) => {
+    if (!numbered) return { a: arc.from * f.len + gap / 2, room: arc.size * f.len - gap };
+    if (top && k === arcs.length - 1) {
+      return { a: side + gap / 2, room: top - gap / 2 - w * 1.2, label: side };
+    }
+    const rows = Math.floor(arcs.length / 2), row = Math.floor(k / 2);
+    const start = row * side / rows, end = (row + 1) * side / rows;
+    const low = start + (row ? gap / 2 : gap);
+    const high = end - (row + 1 < rows || (top && !arc.back) ? gap / 2 : w * 1.2);
+    const label = row ? start : gap / 2;
+    return { a: arc.back ? f.len - high : low, room: high - low, label: arc.back ? f.len - label : label };
+  });
+  arcs.forEach((arc, k) => { const { a, room } = place[k], red = arc.redline == null ? 0 : room * (1 - arc.redline); draw(`track${k}`, "track", a + (arc.back ? red : 0), a + room - (arc.back ? 0 : red)); });
+  arcs.forEach((arc, k) => {
+    const { a, room } = place[k];
+    let at = 0;
+    arc.segs.forEach(([share, cls], j) => {
+      const to = Math.min(1, at + Math.max(0, share || 0)), one = a + (arc.back ? room - to * room : at * room), two = a + (arc.back ? room - at * room : to * room);
+      const p = draw(`seg${k}.${j}`, cls, one, two, arc.back ? a + room : a);
+      if (arc.redline == null) { if (p.blocks) { bare(p); dash(f, p); } }
+      else {
+        const hot = share >= SHIFT_THRESHOLD - (p.hot ? 0.03 : 0), again = !p.blocks || fresh || regroup;
+        if (again) {
+          const long = room * (1 - arc.redline), n = Math.max(3, Math.min(14, Math.round(long / (w * 3.2)))), slit = Math.max(1.2, w * 0.45), was = (p.blocks || []).map((o) => o.lit);
+          bare(p); p.back = arc.back; p.pitch = long / n; p.limit = a + room * (arc.back ? 1 - arc.redline : arc.redline);
+          p.blocks = Array.from({ length: n }, (_, k) => {
+            const el = svg.appendChild(svgEl("path", { d: f.d, class: was[k] ? "blk lit" : "blk" })), from = arc.back ? p.limit - (k + 1) * p.pitch : p.limit + k * p.pitch + slit;
+            el.style.strokeDasharray = `0 ${from.toFixed(2)} ${(p.pitch - slit).toFixed(2)} ${f.len * 2}`;
+            return { el, lit: !!was[k], play: null };
+          });
+        }
+        if (again || p.base !== cls) {
+          p.base = cls;
+          const tone = { on: "tone0", dim: "ink2", rest: "tone1", t0: "tone0" }[cls], amber = "color-mix(in srgb, var(--model) 72%, var(--alarm))", n = p.blocks.length;
+          p.blocks.forEach((o, k) => { const t = (k + 1) / n; o.el.style.setProperty("--c", t < 0.5 ? `color-mix(in srgb, ${amber} ${Math.round(t * 200)}%, var(--${tone}))` : `color-mix(in srgb, var(--alarm) ${Math.round((t - 0.5) * 200)}%, ${amber})`); });
+        }
+        if (again || hot !== p.hot) { p.hot = hot; dash(f, p); }
+      }
+      at = to;
+    });
+  });
+  if (numbered) arcs.forEach((arc, k) => {                              // numbers sit in the gaps where the arcs begin
+    const key = `no${k}`, at = f.path.getPointAtLength(place[k].label);
+    let p = f.parts.get(key);
+    if (!p) { p = { el: svgEl("text", { dy: ".355em" }), x: new Spring(at.x, 4.5, 0.04), y: new Spring(at.y, 4.5, 0.04) }; svg.append(p.el); f.parts.set(key, p); p.el.setAttribute("transform", `translate(${at.x} ${at.y})`); }
+    if (p.el.textContent !== String(arc.no)) p.el.textContent = arc.no;
+    p.x.to = at.x; p.y.to = at.y; if (fresh || regroup) { p.x.jump(at.x); p.y.jump(at.y); p.el.setAttribute("transform", `translate(${at.x} ${at.y})`); }
+    seen.add(key);
+  });
+  for (const [key, p] of f.parts) if (!seen.has(key)) { p.el.remove(); bare(p); f.parts.delete(key); }
+  f.shown = true; frameOn();
+}
+
+// ---- the expert map: one hexagon per group of experts, brighter = busier, hollow = not in VRAM ----
+const hex = { tier: "", heat: null, mid: new Float32Array(0), now: new Float32Array(0), lut: null, stale: false, cells: 0 };
+const ink = {};                            // the theme's colours, for the canvases
+function colours() {
+  const cs = getComputedStyle(document.documentElement), v = (n) => cs.getPropertyValue(n).trim(), rgb = (n) => [1, 3, 5].map((i) => parseInt(v(n).slice(i, i + 2), 16));
+  const a = rgb("--heat0"), b = rgb("--heat1"), c = rgb("--heat2"), mix = (p, q, t) => `rgb(${p.map((x, i) => Math.round(x + (q[i] - x) * t)).join()})`;
+  hex.lut = Array.from({ length: 97 }, (_, i) => i <= 68 ? mix(a, b, i / 68) : mix(b, c, (i - 68) / 28));
+  for (const n of ["ink", "ink2", "rule", "ground", "track", "model", "tone0", "tone1", "cell-line", "alarm"]) ink[n] = v(`--${n}`);
+}
+const hexOn = mover((now, dt) => {
+  let moving = false;
+  const fast = 1 - Math.exp(-dt / 0.2), slow = 1 - Math.exp(-dt / 0.42);
+  for (let i = 0; i < hex.now.length; i++) {                            // two steps of smoothing: it glows up and fades without a corner
+    const goal = hex.heat ? hex.heat[i] / 99 : 0;
+    if (hex.mid[i] === goal && hex.now[i] === goal) continue;
+    hex.mid[i] += (goal - hex.mid[i]) * (goal > hex.mid[i] ? fast : slow); hex.now[i] += (hex.mid[i] - hex.now[i]) * fast;
+    if (still.matches || (Math.abs(goal - hex.now[i]) < 0.004 && Math.abs(goal - hex.mid[i]) < 0.004)) hex.mid[i] = hex.now[i] = goal;
+    moving = true;
+  }
+  if (moving || hex.stale) { hex.stale = false; drawMap(); }
+  return moving ? 40 : Infinity;
+});
+function feedMap(m, e) {
+  let tier = m.map && m.map.tier, heat = m.map && m.map.heat;
+  if (!tier && e && e.experts_total) {                                  // no live map: only the share held in VRAM
+    const n = Math.round(576 * Math.min(1, (e.experts_vram || 0) / e.experts_total));
+    tier = "0".repeat(n) + "2".repeat(576 - n); heat = null;
+  }
+  $("modelCard").classList.toggle("nomap", !tier && m.backend === "llama");
+  if (!tier) { tier = "2".repeat(hex.now.length || 576); heat = null; }
+  if (hex.now.length !== tier.length) { hex.now = new Float32Array(tier.length); hex.mid = new Float32Array(tier.length); }
+  if (hex.tier !== tier) hex.stale = true;
+  hex.tier = tier; hex.heat = heat; hexOn();
+}
+function sized(cv, most = 3) {                       // the canvas's context in css pixels, sharp on this screen
+  const { W, H } = box.get(cv), dpr = Math.min(most, devicePixelRatio || 1), g = cv.getContext("2d");
+  if (!W || !H) return null;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  return { g, W, H, dpr };
+}
+function drawMap() {
+  const n = hex.now.length, c0 = n && sized($("map"));
+  if (!c0) return;
+  if (!hex.lut) colours();
+  const { g, W, H } = c0;
+  if (hex.for !== `${W}x${H}x${n}`) {      // full rows that fill the box edge to edge, as regular as the shape allows
+    hex.for = `${W}x${H}x${n}`;
+    let best = null;
+    for (let c = 6; c <= 120; c++) {
+      const r = Math.floor(n / c);
+      if (r < 3 || c * r < n * 0.965) continue;
+      const sx = W / (c + 0.5), R = sx * 0.57735, sy = (H - 2 * R) / (r - 1), off = Math.abs(Math.log(sy / (1.5 * R))) + (n - c * r) / n * 0.4;
+      if (!best || off < best.off) best = { c, r, sx, sy, R: Math.min(R, sy / 1.5), off };
+    }
+    hex.grid = best;
+  }
+  const { c, r, sx, sy, R } = hex.grid, cells = c * r, rr = R - Math.max(0.55, R * 0.14), k = rr * 0.866, y0 = (H - (r - 1) * sy) / 2, fills = new Map(), hollow = [], lost = [];
+  hex.cells = cells;
+  for (let i = 0; i < cells; i++) {
+    const row = Math.floor(i / c), x = sx / 2 + (i % c) * sx + (row % 2 ? sx / 2 : 0), y = y0 + row * sy;
+    let v = 0, t = "0";
+    for (let j = Math.floor(i * n / cells); j < Math.floor((i + 1) * n / cells); j++) { if (hex.now[j] > v) v = hex.now[j]; if (hex.tier[j] > t) t = hex.tier[j]; }
+    if (t < "2" || v > 0.03) { const q = Math.round(Math.min(1, v) * 96); if (!fills.has(q)) fills.set(q, []); fills.get(q).push(x, y); }
+    if (t === "2") hollow.push(x, y); else if (t === "3") lost.push(x, y);
+  }
+  const trace = (a, q, h) => { g.beginPath(); for (let i = 0; i < a.length; i += 2) { const x = a[i], y = a[i + 1]; g.moveTo(x, y - q); g.lineTo(x + h, y - q / 2); g.lineTo(x + h, y + q / 2); g.lineTo(x, y + q); g.lineTo(x - h, y + q / 2); g.lineTo(x - h, y - q / 2); g.closePath(); } };
+  for (const [q, a] of fills) { trace(a, rr, k); g.fillStyle = hex.lut[q]; g.fill(); }
+  g.lineWidth = 0.8;
+  for (const [a, color] of [[hollow, "cell-line"], [lost, "alarm"]]) if (a.length) { trace(a, rr - 0.4, k - 0.35); g.strokeStyle = ink[color]; g.stroke(); }
+}
+watch($("map"), () => { hex.stale = true; drawMap(); });
+
+// ---- the air: faint glows and fine lines behind everything ----
+// The glows are painted once, with their steps scattered at random so that no bands show, and only their opacity breathes.
+// All of it moves so slowly that a few frames a second look continuous, which spares the phone's battery.
+const air = { level: new Spring(0, 0.9, 0.002), at: 0 }, GLOWS = [["glow0", "model", 0.17, 0.12, 0.05], ["glow1", "tone1", 0.15, 0.92, 1.05]];
+function paintGlow([id, color, most, cx, cy]) {
+  const { W, H } = box.get($(id)), cv = $(id);
+  if (!W || !H || !ink[color]) return;
+  const k = Math.min(1, Math.sqrt(420000 / (W * H))), w = cv.width = Math.round(W * k), h = cv.height = Math.round(H * k), g = cv.getContext("2d"), px = g.createImageData(w, h), d = px.data;
+  const [r, gr, b] = [1, 3, 5].map((i) => parseInt(ink[color].slice(i, i + 2), 16)), R = Math.max(w, h) * 0.78;
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) {
+    const q = Math.min(1, Math.hypot(x - cx * w, y - cy * h) / R), f = 1 - q * q * (3 - 2 * q);
+    d[o] = r; d[o + 1] = gr; d[o + 2] = b; d[o + 3] = f * f * most * 255 + Math.random();
+  }
+  g.putImageData(px, 0, 0);
+}
+function drawLines(t, breath) {
+  const c0 = sized($("lines"), 2);
+  if (!c0) return;
+  const { g, W, H } = c0, N = 7, tall = H > W, step = W / 36, fall = tall ? 0.5 : 0.34, wide = Math.min(W, H) * 0.075;
+  const shade = (color) => { const s = g.createLinearGradient(0, 0, W, 0), c = ink[color]; s.addColorStop(0, `${c}00`); s.addColorStop(0.3, c); s.addColorStop(0.72, c); s.addColorStop(1, `${c}00`); return s; };
+  const plain_ = shade("ink2"), warm = shade("model");
+  g.lineWidth = 0.8;
+  for (let i = 0; i < N; i++) {
+    const off = i - (N - 1) / 2;
+    g.beginPath();
+    for (let x = -step; x <= W + step; x += step) {
+      const u = x / W, fan = 0.22 + Math.sin(Math.PI * (u * 1.25 + 0.05) + t * 0.05) ** 2;
+      const y = H * (0.5 + fall / 2 - fall * u) + H * 0.13 * Math.sin(u * 4.4 + t * 0.09) + off * wide * fan * (0.8 + 0.4 * breath);
+      if (x < 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.strokeStyle = i === 2 ? warm : plain_; g.globalAlpha = (0.1 + 0.1 * breath) * (1 - Math.abs(off) / N) * (0.6 + 0.4 * air.level.x); g.stroke();
+  }
+  g.globalAlpha = 1;
+}
+const airOn = mover((now, dt) => {
+  if (!still.matches) air.at += dt;
+  air.level.step(dt);
+  const breath = still.matches ? 0.5 : 0.5 - 0.5 * Math.cos((air.at / 9) * 2 * Math.PI), other = still.matches ? 0.5 : 0.5 - 0.5 * Math.cos((air.at / 13 + 0.35) * 2 * Math.PI);
+  $("glow0").style.opacity = ((0.3 + 0.7 * breath) * air.level.x).toFixed(3); $("glow1").style.opacity = (0.5 + 0.5 * other).toFixed(3);
+  drawLines(air.at, breath);
+  return still.matches && !air.level.busy ? Infinity : 45;
+});
+function mood() {                            // a touch warmer while the model writes, fainter while nothing runs
+  const m = state.model || {}; air.level.to = resting ? 0.65 : m.online && (m.phase === "generating" || m.phase === "prompt") ? 1 : 0.7;
+  if (still.matches) airOn();
+}
+for (const glow of GLOWS) watch($(glow[0]), () => paintGlow(glow));
+watch($("lines"), airOn);
+
+// ---- data ----
+let samples = [], state = null, rangeSec = Number(localStorage.getItem("dash-range") || 300);
+const MAX_SAMPLES = 960;
+// five times a second: load, power, and at rest the cores and the network. The gauges and curves follow these, the figures the second's mean
+const quick = { list: [], got: 0, now: {} };
+const live = () => performance.now() - quick.got < 1500 ? quick.now : {};
+function pulse(p) {
+  const old = live(), mix = (k, share) => p[k] == null ? null : old[k] == null ? p[k] : old[k] + (p[k] - old[k]) * share;
+  quick.now = { t: p.t, gpu: mix("gpu", 0.6), cpu: mix("cpu", 0.5), gpu_w: mix("gpu_w", 0.5), cpu_w: mix("cpu_w", 0.5), down: mix("down", 0.45), up: mix("up", 0.45) };
+  quick.got = performance.now(); quick.list.push(quick.now);
+  while (quick.list.length && quick.list[0].t < p.t - 75000) quick.list.shift();
+  if (!state) return;
+  gauges();
+  if (resting && p.cores && p.cores.length === dial.cores.length) p.cores.forEach((v, i) => { dial.cores[i].to = v / 100; });
+}
+function gauges() {
+  const { s, g } = facts(), q = live(), top = g && (g.power_limit || 175), rt = s.ram_total;
+  meters("ringGpu", g ? (q.gpu ?? g.util) / 100 : 0, g && g.power != null ? (q.gpu_w ?? g.power) / top : 0);
+  meters("ringCpu", (q.cpu ?? s.cpu ?? 0) / 100, s.cpu_power != null ? (q.cpu_w ?? s.cpu_power) / s.cpu_power_max : rt ? s.ram_used / rt : 0);
+}
+// figures: [name, value, unit, { opt, row, line, bad, more }] (line: on one line across the card; row: which row); a null row is left out, a null value reads "—"
+function ledger(id, rows) {
+  const dl = id === "kvSolo" ? solo : $(id), list = rows.filter(Boolean);
+  while (dl.children.length > list.length) dl.lastElementChild.remove();
+  while (dl.children.length < list.length) { const d = put("div"); d.append(put("dt"), put("dd")); dl.append(d); }
+  list.forEach(([name, value, unit, o = {}], i) => {
+    const d = dl.children[i], sig = [name, value, unit, !!o.bad].join("|");
+    if (d.sig === sig) return;
+    d.sig = sig; d.className = [o.opt && "opt", o.row && `row${o.row}`, o.line && "line", o.bad && "bad"].filter(Boolean).join(" ");
+    const [dt, dd] = d.children;
+    if (dt.textContent !== name) dt.textContent = name;
+    say(dd, value == null ? "—" : value, value == null ? "" : unit || "");
+    d.title = [name, value == null ? "—" : value, unit, o.more].filter(Boolean).join(" ");
+  });
+}
+
+function render(spread) {                  // spread: one part a frame, so that the second's news never holds up a frame
+  if (!state) return;
+  for (const part of [theModel, theSessions, theGpu, theMiddle, theCpu, theRest]) if (spread) later(part, part); else part();
+  if (!spread) fit();
+}
+function facts() {
+  const m = state.model || {}, e = m.online ? m.engine || {} : null;
+  return { m, e, s: state.sys || {}, g: state.gpu, l: m.last, t: m.totals, sp: m.specs || {}, hasB: m.backend === "basalt" || !m.online };
+}
+function theModel() {
+  const { m, e, s, g, l, t, sp, hasB } = facts();
+
+  // the page is headed by the model that is running
+  const name = sp.name || m.name || "—";
+  $("name").textContent = name; $("name").title = name; $("name").classList.toggle("off", !m.online);
+  document.title = name === "—" ? tr("title") : name;
+  const list = specs(m.online ? sp : null), old = $("specs");
+  if (old.dataset.sig !== list.join()) { old.dataset.sig = list.join(); old.textContent = ""; list.forEach((p) => old.append(put("span", p))); }
+
+  // speed
+  const hero = $("hero"), n = m.generating || 1;
+  let word, sub = "", old_ = false;
+  if (!m.online) { word = tr("offline"); sub = tr("noServer"); roll(hero, null); }
+  else if (sp.loading) { word = tr("loading"); sub = name; roll(hero, null); }
+  else if (m.phase === "generating") {
+    const recent = samples.slice(-3).map((x) => x.tps).filter((x) => x > 0);
+    roll(hero, recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : m.tps, "tok/s");
+    word = tr(n === 1 && e.live_phase ? e.live_phase : "generating");
+    if (n > 1) sub = tr("together", n); else sub = tr("reply", fmt(m.decoded));
+  } else if (m.phase === "prompt") {
+    roll(hero, m.prompt_total ? Math.min(100, (m.prompt_done / m.prompt_total) * 100) : 0, "%");
+    word = tr("prefill"); sub = tr("promptOf", fmt(m.prompt_total));
+  } else if (l && l.gen_tps) { roll(hero, l.gen_tps, "tok/s"); old_ = true; word = tr("idle"); sub = tr("lastAgo", tr("ago", Date.now() / 1000 - l.finished)); }
+  else { roll(hero, null); word = tr("idle"); sub = tr("noRequests"); }
+  hero.classList.toggle("old", old_); if (m.backend === "llama") hero.dataset.steady = 1; else delete hero.dataset.steady;
+  say($("phase"), word); $("phase").classList.toggle("bad", !m.online);
+  say($("heroSub"), sub);
+  const power = g && g.power, some = t && t.requests, read = t ? t.prefill_tokens + (t.reused || 0) : 0;
+  ledger("kvSpeed", [
+    hasB ? [tr("best"), e && e.best_tps ? fmt(e.best_tps) : null] : null,
+    [tr("avgAll"), t && t.gen_seconds ? fmt(t.gen_tokens / t.gen_seconds) : null],
+    [tr("eff"), m.phase === "generating" && power ? fmt(m.tps / power, 1) : null, "t/J"],
+  ]);
+
+  // the expert map
+  const total = e && e.experts_total, inV = e && e.experts_vram;
+  feedMap(m, e);
+  const about = total ? tr("mapAria", hex.cells || hex.now.length, Math.round(total / (hex.cells || hex.now.length))) : "";
+  say($("mapCap"), total && inV != null ? tr("experts", inV, total) : "—");
+  $("map").setAttribute("aria-label", about); $("mapBox").title = about;
+
+  // model figures; a request served wholly from VRAM reports no lookup split: that is 100%
+  const hit = !l || !e ? null : l.hit != null ? pct(l.hit) : total && inV >= total ? 100 : null;
+  const pre = e && e.last_prefill ? e.last_prefill : l && l.prefill_tps, acc = l && l.accept != null ? l.accept : e && e.accept;
+  ledger("kvModel", [
+    [tr("prefillRate"), pre ? kn(pre) : null, "t/s"],
+    hasB ? [tr("ttft"), l && l.ttft != null ? fmt(l.ttft, l.ttft < 10 ? 2 : 1) : null, "s"] : null,
+    [tr("last"), l && l.gen_tokens != null ? kn(l.gen_tokens) : null],
+    [tr("took"), l && l.duration ? fmt(l.duration) : null, "s", { opt: true }],
+    hasB ? [tr("hit"), hit != null ? fmt(hit, hit < 99.95 && hit > 90 ? 1 : 0) : null, "%", { bad: hit != null && hit < 90 }] : null,
+    [tr("accept"), acc != null ? fmt(acc * 100) : null, "%"],
+    [tr("perStep"), l && l.per_step ? fmt(l.per_step, 1) : null, "", { opt: true }],
+    [tr("reqs"), some ? fmt(t.requests) : null],
+    [tr("out"), some ? tr("big", t.gen_tokens) : null],
+    [tr("read"), some ? tr("big", t.prefill_tokens) : null],
+    hasB ? [tr("reused"), some && t.reused != null ? tr("big", t.reused) : null] : null,
+    hasB ? [tr("reuseRate"), some && read ? fmt((t.reused / read) * 100) : null, "%", { opt: true }] : null,
+    hasB ? [tr("stall"), e && e.stall_ms != null ? fmt(e.stall_ms / 1000, 1) : null, "s", { opt: true }] : null,
+    hasB ? [tr("queue"), e && e.queue != null ? fmt(e.queue) : null, "", { opt: true }] : null,
+    [tr("up"), s.llama_started && state.now ? days(state.now - s.llama_started) : null],
+  ]);
+
+}
+const theSessions = () => sessions(state.model || {});
+
+// neither the agent nor the model is running: the page is the GPU's and the CPU's
+let resting = false, offFor = 0;
+const bytes = (v) => { const r = rate(v); return r.endsWith("G") ? [r.slice(0, -1), "GB/s"] : [r, "MB/s"]; };
+function theGpu() {
+  const { g, e, hasB } = facts();
+  // the left side of the frame is its load, the right side its power, both rising from the foot
+  const vt = g && g.vram_total / 1024, vu = g && g.vram_used / 1024, parts = !!g && !!e && e.vram_experts != null;
+  const ve = parts ? e.vram_experts : 0, vk = parts ? e.vram_kv || 0 : 0, vo = g ? Math.max(0, vu - ve - vk) : 0, gl = g && (g.power_limit || 175);
+  roll($("gpuUtil"), g ? g.util : null); roll($("gpuPower"), g && g.power);
+  plain($("gpuName"), g ? (g.name || "").replace(/NVIDIA |GeForce | Laptop| GPU/g, "") : ""); say($("gpuTemp"), g && g.temp != null ? `${fmt(g.temp)}°C` : "");
+  say($("gpuCapL"), g ? `${tr("load")} %` : tr("noGpu")); say($("gpuCapR"), `${tr("power")} · ${tr("of", fmt(gl))} W`);
+  gauges();
+  if (resting) return ledger("kvGpu", [
+    [tr("vram"), g ? `${fmt(vu, 1)} / ${fmt(vt, 1)} G  ${fmt((vu / vt) * 100)}` : null, "%", { line: true }],
+    [tr("core"), g && g.clock != null ? fmt(g.clock / 1000, 1) : null, "GHz"], [tr("mem"), g && g.mem_clock != null ? fmt(g.mem_clock / 1000, g.mem_clock < 9950 ? 1 : 0) : null, "GHz"], [tr("bus"), g && g.mem_util != null ? fmt(g.mem_util) : null, "%"],
+    ["PCIe", g && g.pcie_gen != null ? tr("linkV", g.pcie_gen, g.pcie_width) : null],
+  ]);
+  ledger("kvGpu", [
+    [tr("vram"), g ? `${fmt(vu, 1)} / ${fmt(vt, 1)} G  ${fmt((vu / vt) * 100)}` : null, "%", { line: true }],
+    hasB ? [tr("pExperts"), parts ? fmt(ve, 1) : null, "G"] : null, hasB ? [tr("pKv"), parts ? fmt(vk, vk < 10 ? 2 : 1) : null, "G"] : null, hasB ? [tr("pOther"), parts ? fmt(vo, 1) : null, "G"] : null,
+    [tr("core"), g && g.clock != null ? fmt(g.clock / 1000, 1) : null, "GHz", { row: 3 }], [tr("mem"), g && g.mem_clock != null ? fmt(g.mem_clock / 1000, g.mem_clock < 9950 ? 1 : 0) : null, "GHz", { row: 3 }], [tr("bus"), g && g.mem_util != null ? fmt(g.mem_util) : null, "%", { row: 3 }],
+    !hasB ? ["PCIe", g && g.pcie_gen != null ? tr("linkV", g.pcie_gen, g.pcie_width) : null, "", { line: true, row: 4 }] : [`PCIe ${g && g.pcie_gen != null ? tr("linkV", g.pcie_gen, g.pcie_width) : ""}`, e && e.pcie_rx != null ? `${rate(e.pcie_rx)} / ${rate(e.pcie_tx || 0)}` : null, "MB/s", { line: true, row: 4, more: tr("rxtx") }],
+  ]);
+
+}
+const flow = (v) => v == null ? [null] : v >= 0.95 ? [fmt(v, v < 10 ? 1 : 0), "MB/s"] : [fmt(v * 1024), "KB/s"];
+function theMiddle() {                       // at rest, between the two cards
+  if (!resting) return;
+  const { s } = facts(), cores = s.cores || [];
+  say($("coresCap"), cores.length ? tr("coresCap", cores.length) : ""); $("netDown").dataset.steady = $("netUp").dataset.steady = 1; say($("netDown"), ...flow(s.net_down)); say($("netUp"), ...flow(s.net_up));
+  if (dial.cores.length !== cores.length) dial.cores = cores.map(() => new Spring(0, 5, 0.004));
+  if (performance.now() - quick.got > 1500) cores.forEach((v, i) => { dial.cores[i].to = v / 100; });
+  $("dial").setAttribute("aria-label", tr("dialAria", cores.length, fmt(s.cpu_max)));
+  ledger("kvMid", [
+    [`${tr("top")} ${s.top || ""}`, s.top ? fmt(s.top_cpu, s.top_cpu < 10 ? 1 : 0) : null, "%", { line: true }],
+    [tr("ping"), s.ping != null ? fmt(s.ping, s.ping < 10 ? 1 : 0) : null, "ms", { bad: s.ping > 200, more: tr("pingTo") }], [tr("conns"), s.conns != null ? fmt(s.conns) : null], [tr("clockRate"), s.ghz ? fmt(s.ghz, 1) : null, "GHz"],
+    s.battery != null ? [tr(s.plugged ? "onAc" : "onBattery"), fmt(s.battery), "%", { opt: true, bad: !s.plugged && s.battery <= 15 }] : null,
+    [tr("diskFree"), s.disk_free != null ? fmt(s.disk_free) : null, "G", { opt: true, bad: s.disk_free < 20 }], [tr("upFor"), s.boot ? days(state.now - s.boot) : null, "", { opt: true }],
+  ]);
+  dialOn(); netOn();
+}
+function theCpu() {
+  const { s, e, hasB } = facts();
+  // load on the left, package power on the right; RAM stands in where the power cannot be read
+  const rt = s.ram_total, rm = Math.min(s.llama_private || 0, s.ram_used || 0), ro = (s.ram_used || 0) - rm, full = !!rt && s.ram_used / rt > 0.9, cp = s.cpu_power != null;
+  roll($("cpuUtil"), s.cpu);
+  if (cp) roll($("cpuPower"), s.cpu_power); else roll($("cpuPower"), rt ? (s.ram_used / rt) * 100 : null);
+  say($("cpuThreads"), s.threads ? `${s.threads} ${tr("threads")}` : "");
+  plain($("cpuName"), (s.cpu_name || "").replace(/^.*Core(\(TM\))? /, ""));
+  say($("cpuCapL"), `${tr("load")} %`); say($("cpuCapR"), cp ? `${tr("power")} · ${tr("of", fmt(s.cpu_power_max))} W` : `${tr("ram")} %`);
+  if (resting) return ledger("kvCpu", [
+    [tr("ram"), rt ? `${fmt(s.ram_used, 1)} / ${fmt(rt, 1)} G  ${fmt((s.ram_used / rt) * 100)}` : null, "%", { line: true, bad: full }],
+    [tr("topCore"), s.cpu_max != null ? fmt(s.cpu_max) : null, "%"], [tr("free"), rt ? fmt(rt - s.ram_used, 1) : null, "G"],
+    [tr("diskR"), ...(s.disk_r != null ? bytes(s.disk_r) : [null])], [tr("diskW1"), ...(s.disk_w != null ? bytes(s.disk_w) : [null])],
+  ]);
+  ledger("kvCpu", [
+    [tr("ram"), rt ? `${fmt(s.ram_used, 1)} / ${fmt(rt, 1)} G  ${fmt((s.ram_used / rt) * 100)}` : null, "%", { line: true, bad: full }],
+    [tr("pModel"), s.llama_private != null ? fmt(rm, 1) : null, "G"], hasB ? [tr("ramExp"), e && e.ram_experts != null ? fmt(e.ram_experts, 1) : null, "G"] : null, [tr("pOther"), rt ? fmt(ro, 1) : null, "G"],
+    [tr("topCore"), s.cpu_max != null ? fmt(s.cpu_max) : null, "%", { row: 3 }], !hasB ? null : [tr("mCores"), s.llama_cores != null ? fmt(s.llama_cores, 1) : null, lang === "en" ? "" : tr("cores"), { row: 3, more: s.threads ? `${s.threads} ${tr("threads")}` : "" }],
+    hasB ? [tr("parked"), e && e.parked != null ? fmt(e.parked_gb || 0, 1) : null, "G", { row: 3, more: e && e.parked != null ? `× ${e.parked}` : "" }] : null,
+    [`${tr("diskR")} / ${tr("diskW")}`, s.disk_r != null ? `${rate(s.disk_r)} / ${rate(s.disk_w)}` : null, "MB/s", { line: true, row: 4 }],
+  ]);
+
+}
+function theRest() {
+  mood();
+  goals();
+  const { m } = facts(), svc = state.services || {}, ul = $("services");
+  const list = svc.list || [], word = (v) => v && typeof v === "object" ? v[lang] || v.en : v;      // a label may be given in both languages
+  while (ul.children.length > list.length) ul.lastChild.remove();
+  list.forEach((p, i) => {
+    const red = p.model, ok = red ? m.online : p.on, short = red ? tr("sModel") : word(p.label), long = red ? short : word(p.name) || short;
+    let li = ul.children[i];
+    if (!li) { li = put("li"); li.append(put("i"), put("b"), put("span", "", "sr")); ul.append(li); }
+    const said = tr(ok ? "running" : "notRunning");
+    li.className = ok ? "ok" : red ? "bad" : ""; li.title = `${long}: ${said}`; li.children[1].textContent = short; li.children[2].textContent = said;
+  });
+}
+for (const id of ["ringModel", "ringGpu", "ringCpu"]) watch($(id), () => { if (rings[id]) frameOf(id, ...rings[id]); });
+const rings = {}, ring = (id, ...a) => { rings[id] = a; if (frames[id]) later(id, () => frameOf(id, ...rings[id])); else frameOf(id, ...a); };
+function meters(id, left, right) {
+  const side = (value, back) => ({ from: back ? 0.5 : 0, size: 0.5, back, redline: 0.80, segs: [[Math.min(1, value), "t0"]] });
+  ring(id, [side(left, false), side(right, true)], true);
+}
+
+// ---- sessions: each has its own part of the ring and its own cell, numbered alike ----
+const cells = new Map(), solo = put("dl", null, "kv"); solo.id = "kvSolo";
+function sessions(m) {
+  const box = $("sessions"), all = m.online ? m.sessions || [] : [], marks = [].concat(m.compact_at || []), full = m.n_ctx || 262144, tall = view.w < view.h, desk = view.w >= 1000 && view.h >= 600;
+  const n = Math.max(all.length, took.room || 0), cols = n <= 1 ? 1 : desk ? Math.min(6, n) : n === 2 || (n === 4 && tall) ? 2 : n > 6 ? 4 : 3;
+  const room = cols * (desk ? 2 : view.h < 360 ? 1 : n > 6 || (tall && view.h >= 820) ? 3 : 2), shown = all.length > room ? all.slice(0, room - 1) : all;
+  box.style.setProperty("--n", cols); box.style.setProperty("--rows", Math.ceil(Math.min(n || 1, room) / cols));
+  const own = marks.map(Number).filter(v => v > 0 && v <= full).sort((a, b) => a - b), wide = cols < 3 || (desk && (cols < 5 || view.w >= 1100)), slim = cols > 3 && view.w < 800, brief = slim && (lang === "en" || view.w < 700);
+  const keep = new Set(all.length === 1 ? [] : shown.map((x) => x.no));
+  if (!shown.length) keep.add("none"); else if (shown.length < all.length) keep.add("more");
+  for (const [no, c] of cells) if (!keep.has(no)) { c.el.remove(); cells.delete(no); }
+  const cell = (no) => {
+    let c = cells.get(no);
+    if (!c) { c = { el: put("div", null, "s"), a: put("p"), c: put("p", null, "c") }; c.no = put("b"); c.word = put("i"); c.rate = put("span"); c.pct = put("span"); c.rest = put("small"); for (const e of [c.rate, c.pct, c.rest]) e.dataset.steady = 1; c.a.append(c.no, c.word, c.rate); c.c.append(c.pct, c.rest); c.el.append(c.a, c.c); c.el.style.viewTransitionName = `session-${no}`; cells.set(no, c); }
+    return c;
+  };
+  // A threshold is full at equality. Advance only once usage passes it.
+  const progress = all.map(x => {
+    const used = Math.max(0, x.ctx ?? 0);
+    const next = own.find(v => used <= v);
+    const limit = next ?? own.at(-1) ?? full;
+    const ratio = Math.min(1, used / limit);
+    const pct = x.ctx == null ? null : Math.floor(ratio * 100 + 1e-9);
+    return { next, limit, ratio, pct, hot: own.length > 0 && ratio >= 0.90 };
+  });
+  const set = (node, s) => { if (node.data !== undefined ? node.data !== s : node.textContent !== s) { if (node.data !== undefined) node.data = s; else node.textContent = s; } };
+  // a session on its own has the row to itself, in the columns of the figures above
+  if (all.length === 1) {
+    if (!solo.parentNode) box.append(solo);
+    const x = all[0], { next, limit, pct, hot } = progress[0], o = { bad: hot };
+    ledger("kvSolo", [
+      [tr("state"), tr({ generating: "writing", prompt: "prefill", queue: "sQueue", tools: "sTools" }[x.phase] || "idle")], [tr("ctx"), pct == null ? null : fmt(pct), "%", o], [tr("used"), x.ctx == null ? null : kc(x.ctx)],
+      [tr(own.length ? "line" : "most"), kc(limit)], [tr(own.length ? "toLine" : "room"), x.ctx == null || (own.length && next == null) ? null : kc(Math.max(0, limit - x.ctx)), "", o],
+    ]);
+  } else solo.remove();
+  (all.length === 1 ? [] : shown).forEach((x, i) => {
+    const no = i + 1, c = cell(x.no), { next, limit, pct, hot } = progress[i], work = x.phase === "generating" || x.phase === "prompt";
+    set(c.no, String(no));
+    say(c.word, tr({ generating: "writing", prompt: "prefill", queue: "sQueue", tools: "sTools" }[x.phase] || "idle"));
+    if (x.phase === "generating") roll(c.rate, x.tps, slim ? "" : " t/s"); else if (brief && (x.phase === "prompt" || lang === "en")) say(c.rate, ""); else if (x.phase === "prompt") roll(c.rate, x.total ? Math.min(100, (x.done / x.total) * 100) : 0, "%"); else say(c.rate, x.phase === "queue" && x.wait != null ? tr("secs", x.wait) : "");
+    if (x.ctx != null) { roll(c.pct, pct, "%"); say(c.rest, `${(cols > 3 && !desk) || (cols > 2 && !tall && view.w < 700) ? "" : `${kc(x.ctx)}  `}${next == null ? (own.length ? tr("past") : "") : lang === "en" ? `${hot ? "! " : ""}${kc(next - x.ctx)}${cols > 2 && view.w < 720 ? "" : ` ${tr("left")}`}` : `${hot ? "! " : ""}${hot && cols > 2 && view.w < 720 ? "" : `${tr(wide ? "toCompact" : "left")} `}${kc(next - x.ctx)}`}`); }
+    else { roll(c.pct, null); say(c.rest, ""); }
+    c.el.classList.toggle("hot", hot); c.el.classList.toggle("wait", !work);
+    c.el.title = [tr("ctxUsed", no), x.ctx != null ? `${fmt(x.ctx)} / ${fmt(limit)}` : "", own.length ? tr("compactAt", fmt(limit)) : ""].filter(Boolean).join("\n");
+    if (box.children[i] !== c.el) box.insertBefore(c.el, box.children[i] || null);
+  });
+  if (!shown.length) { const c = cell("none"); say(c.word, m.online ? tr("none") : "—"); say(c.rest, ""); say(c.pct, ""); c.el.classList.add("wait", "solo"); box.append(c.el); }
+  else if (shown.length < all.length) { const c = cell("more"); say(c.word, tr("more", all.length - shown.length)); c.el.classList.add("wait"); box.append(c.el); }
+  const drawn = all.length === 1 ? [all[0], all[0]] : all;
+  const arcs = drawn.map((x, k) => ({
+    from: k / drawn.length, size: 1 / drawn.length, back: k % 2 === 1,
+    no: all.length > 1 ? k + 1 : null, redline: own.length ? 0.80 : null,
+    segs: [[progress[all.length === 1 ? 0 : k].ratio, x.phase === "generating" || x.phase === "prompt" ? "on" : x.phase === "idle" ? "rest" : "dim"]],
+  }));
+  ring("ringModel", arcs.length ? arcs : [{ from: 0, size: 1, segs: [] }], true);
+}
+
+// ---- one screen, whatever its size and however many sessions there are: tighten, then leave out the least needed ----
+const TIGHTEST = 10;
+function fit() {
+  const b = document.body, sig = [view.w, view.h, lang, $("sessions").style.getPropertyValue("--n"), $("sessions").style.getPropertyValue("--rows"), $("sessions").children.length, $("goals").hidden ? 0 : $("goals").children.length, $("note").hidden, $("modelCard").className, resting, $("kvModel").children.length, $("specs").childElementCount].join();
+  if (fit.sig === sig) return;
+  fit.sig = sig;
+  const sheet = document.querySelector(".sheet"), over = () => /* letters reach a pixel or two below their line */ sheet.scrollHeight > sheet.clientHeight + 3 || b.scrollHeight > view.h + 1;
+  b.classList.remove("long");
+  for (let k = 0; k <= TIGHTEST; k++) {
+    for (let j = 1; j <= TIGHTEST; j++) b.classList.toggle(`f${j}`, j <= k);
+    if (!over()) return;
+  }
+  b.classList.add("long");
+}
+
+function goals() {
+  const gi = state.goal, box = $("goals"), rows = [], hm = (sec) => `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}`;
+  const most = view.h < 400 ? 2 : view.h < 760 && view.w < view.h ? 2 : 4;
+  [...(gi ? gi.goals : [])].sort((a, b) => (b.status === "active") - (a.status === "active")).slice(0, most).forEach((x, i) => {
+    const on = x.status === "active", parts = on ? [tr("round", fmt(x.rounds))] : [tr({ paused: "gPaused", time: "gTime", complete: "gDone" }[x.status] || "gPaused"), tr("rounds", fmt(x.rounds))];
+    if (x.ran != null) parts.push(hm(x.ran) + (gi.limit_h ? ` / ${tr("limit", +gi.limit_h.toFixed(2))}` : ""));
+    if (x.resumes) parts.push(tr("resumed", x.resumes));
+    rows.push([x.title || tr("goalN", i + 1), parts.join("  "), on]);
+  });
+  while (rows.length < Math.min(most, took.goals || 0)) rows.push(["\u00a0", "", false]);         // the room of one that just went is kept a while
+  const sig = JSON.stringify(rows);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig; box.hidden = !rows.length;
+  while (box.children.length > rows.length) box.lastElementChild.remove();
+  while (box.children.length < rows.length) { const p = put("p"); p.append(put("b"), put("span")); box.append(p); }
+  rows.forEach(([a, b, on], i) => { const p = box.children[i]; p.className = on ? "" : "off"; p.title = `${a}: ${b}`; if (p.firstChild.textContent !== a) p.firstChild.textContent = a; say(p.lastChild, b); });
+}
+
+function specs(sp) {
+  if (!sp) return [];
+  const k = (n) => n >= 1024 ? `${Math.round(n / 1024)}K` : String(n), mib = (n) => (n = Number(n)) >= 1024 ? `${+(n / 1024).toFixed(1)}G` : `${n}M`;
+  return [[sp.backend, sp.version].filter(Boolean).join(" "), sp.quant, sp.kv && `KV ${sp.kv}`, sp.ctx && (sp.sessions ? `${k(sp.ctx)} × ${sp.sessions}` : k(sp.ctx)),
+    sp.drafter && (sp.spec ? `${sp.drafter} × ${sp.spec}` : sp.drafter), sp.ple && tr(sp.ple === "ram" ? "pleRam" : "pleSsd"),
+    sp.cache_ram && sp.cache_disk && tr("cache", mib(sp.cache_ram), mib(sp.cache_disk)), sp.reserve && tr("reserve", mib(sp.reserve)), sp.vision && tr("vision")].filter(Boolean);
+}
+
+// ---- the recorder: speed above, GPU and CPU load (both in %, 0 to 100) below; the trace glides with the clock ----
+const TPS = { key: "tps", label: "speed", unit: "tok/s", c: "model" }, GPU = { key: "gpu", label: "gpu", unit: "%", c: "tone0" }, CPU = { key: "cpu", name: "CPU", unit: "%", c: "tone1" };
+const LANES = [{ lines: [TPS], share: 0.54, floor: 10 }, { lines: [GPU, CPU], share: 0.46, floor: 100, cap: 100 }], LINES = [TPS, GPU, CPU];
+const heads = LANES.map((L, i) => {        // each lane's name, then its mean and highest over the range (or the value under the pointer)
+  const el = $(`lane${i}`);
+  return { el, lines: L.lines.map((q) => { const o = { q }, part = (cls) => put("span", "", cls); el.append(o.mark = put("i"), o.name = put("b"), o.unit = part("u"), o.k1 = part("k"), o.v1 = part("v"), o.k2 = part("k"), o.v2 = part("v")); o.v1.dataset.steady = o.v2.dataset.steady = 1; o.mark.style.background = `var(--${q.c})`; return o; }) };
+});
+const strip = { end: 0, got: 0, series: [], dirty: true, span: new Spring(rangeSec, 6, 0.2) };
+for (const L of LANES) { L.max = new Spring(0, 6, 0.02); L.ticks = new Map(); }
+let hover = null;
+function niceStep(v, fine) { const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of fine ? [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8] : [1, 2, 2.5, 5]) if (k * p >= v * 0.999) return k * p; return 10 * p; }
+// each second's mean, lowest and highest over the seconds a couple of pixels cover: long ranges stay calm, short ones exact
+function digest() {
+  const W = box.get($(resting ? "traceGpu" : "chart")).W || 360, range = spanOf(), half = Math.floor(range / (W / 2.4) / 2), last = samples.length ? samples[samples.length - 1].t : 0, first = last - range * 1000 - 4000;
+  const raw = samples.filter((p) => p.t >= first - half * 1000);
+  if (!half) finer(raw, (range * 1000 / W) * 1.2);
+  strip.series = raw.map((p, i) => {
+    const q = { t: p.t };
+    for (const L of LINES) {
+      let sum = 0, n = 0, lo = Infinity, hi = -Infinity;
+      for (let j = Math.max(0, i - half); j <= Math.min(raw.length - 1, i + half); j++) { const v = raw[j][L.key]; if (v == null || Math.abs(raw[j].t - p.t) > half * 1000 + 1500) continue; sum += v; n++; if (v < lo) lo = v; if (v > hi) hi = v; }
+      q[L.key] = p[L.key] == null || !n ? null : { avg: sum / n, lo, hi };
+    }
+    return q;
+  });
+  for (const L of LINES) {
+    const v = samples.filter((p) => p.t >= last - range * 1000).map((p) => p[L.key]).filter((x) => x != null && (L.key !== "tps" || x > 0));
+    L.avg = v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0; L.peak = v.length ? Math.max(...v) : 0;
+  }
+  headings(); strip.span.to = range; if (still.matches || document.hidden || strip.rest !== resting) strip.span.jump(range); strip.rest = resting;
+  stripOn();
+}
+// where a second covers several pixels, the load is drawn from the five readings within it
+function finer(raw, ms) {
+  const q = quick.list.filter((p) => p.gpu != null && p.cpu != null);
+  if (ms > 600 || q.length < 10) return;
+  const from = raw.findIndex((p) => p.t >= q[0].t);
+  if (from < 1) return;
+  const tail = raw.splice(from), end = tail[tail.length - 1].t;
+  let i = 0, at = raw[raw.length - 1], sum = null;
+  const speed = (t) => { while (i < tail.length && tail[i].t < t) at = tail[i++]; const b = tail[i]; return !b ? at.tps : at.tps == null || b.tps == null ? b.tps : at.tps + (b.tps - at.tps) * ((t - at.t) / Math.max(1, b.t - at.t)); };
+  for (const p of q) {
+    if (p.t > end) break;
+    if (!sum) sum = { t0: p.t, n: 0, t: 0, gpu: 0, cpu: 0 };
+    sum.n++; sum.t += p.t; sum.gpu += p.gpu; sum.cpu += p.cpu;
+    if (p.t - sum.t0 >= ms - 100) { const t = sum.t / sum.n; raw.push({ t, tps: speed(t), gpu: sum.gpu / sum.n, cpu: sum.cpu / sum.n }); sum = null; }
+  }
+  const z = tail[tail.length - 1]; if (raw[raw.length - 1].t < end) raw.push(z);
+}
+const stripOn = mover((now, dt) => {
+  const { W } = box.get($(resting ? "traceGpu" : "chart"));
+  if (!W || !samples.length) return Infinity;
+  // the right edge runs about a second behind the newest sample, so the trace flows in instead of jumping
+  const last = samples[samples.length - 1].t, ms = dt * 1000, goal = Math.min(last, last - 1050 + (now - strip.got));
+  if (still.matches || Math.abs(goal - strip.end) > 4000) strip.end = goal;
+  else strip.end = Math.min(last, strip.end + ms + (goal - strip.end - ms) * Math.min(1, ms / 1200));
+  let busy = strip.span.step(dt);
+  for (const L of LANES) { busy = L.max.step(dt) || busy; for (const [v, a] of L.ticks) { busy = a.step(dt) || busy; if (!a.x && !a.to) L.ticks.delete(v); } }
+  if (resting) for (const [id, q] of [["traceGpu", GPU], ["traceCpu", CPU]]) { busy = scaleOf(id, q).step(dt) || busy; drawTrace(id, q); } else drawStrip();
+  if (strip.end >= last && !busy) return Infinity;
+  const speed = (W / strip.span.x) * Math.min(3, devicePixelRatio || 1);       // screen pixels a second
+  return still.matches ? 1000 : busy || speed > 8 ? 15 : speed > 1.5 ? 30 : 60;
+});
+function pieces(pts, key, x) {            // a line's unbroken stretches, as [x, value]
+  const out = [[]];
+  let prev = 0;
+  for (const p of pts) { if (!p[key] || (prev && p.t - prev > 5000)) out.push([]); prev = p.t; if (p[key]) out[out.length - 1].push([x(p.t), p[key]]); }
+  return out.filter((r) => r.length > 1);
+}
+function plot(g, pts, q, x, y) {            // the band runs from the lowest to the highest second, the line is the mean
+  for (const run of pieces(pts, q.key, x)) {
+    g.fillStyle = ink[q.c]; g.globalAlpha = 0.2; g.beginPath(); run.forEach(([px, v], i) => i ? g.lineTo(px, y(v.hi)) : g.moveTo(px, y(v.hi))); for (let i = run.length - 1; i >= 0; i--) g.lineTo(run[i][0], y(run[i][1].lo)); g.closePath(); g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = ink[q.c]; g.lineWidth = 1.4; g.lineJoin = "round"; g.beginPath(); g.moveTo(run[0][0], y(run[0][1].avg));
+    for (let i = 1; i < run.length - 1; i++) { const a = y(run[i][1].avg); g.quadraticCurveTo(run[i][0], a, (run[i][0] + run[i + 1][0]) / 2, (a + y(run[i + 1][1].avg)) / 2); }
+    g.lineTo(run[run.length - 1][0], y(run[run.length - 1][1].avg)); g.stroke();
+  }
+}
+function drawStrip() {
+  const c0 = sized($("chart"));
+  if (!c0) return;
+  if (!hex.lut) colours();
+  const { g, W, H, dpr } = c0, fs = parseFloat(styled($("chart")).fontSize), font = (w) => `${w} ${fs}px Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif`;
+  const head = fs + 7, foot = H > 110 ? fs + 7 : 0, right = fs * 2.5, PW = W - right, gap = H > 150 ? 8 : 3, body = H - foot - head * 2 - gap, span = strip.span.x, start = strip.end - span * 1000;
+  const x = (t) => ((t - start) / (span * 1000)) * PW, snap = (v) => (Math.round(v * dpr) + 0.5) / dpr, pts = strip.series;
+  let at = null;
+  if (hover && pts.length) {
+    if (hover.i != null) at = hover.i = Math.max(0, Math.min(pts.length - 1, hover.i));
+    else { const px = hover.x - $("chart").getBoundingClientRect().left; at = pts.reduce((b, p, i) => Math.abs(x(p.t) - px) < Math.abs(x(pts[b].t) - px) ? i : b, 0); }
+  }
+  if (strip.at !== at) { strip.at = at; headings(); }
+  const text = (s, tx, ty, align, color, weight) => { g.font = font(weight || 400); g.textAlign = align; g.fillStyle = ink[color]; g.fillText(s, tx, ty); return g.measureText(s).width; };
+  let y0 = 0;
+  for (const L of LANES) {
+    const top = y0 + head, h = Math.max(8, body * L.share), base = top + h, peak = Math.max(0, ...pts.filter((p) => p.t >= start).flatMap((p) => L.lines.map((q) => p[q.key] ? p[q.key].hi : 0)));
+    const want = Math.min(Math.max(L.floor, peak * 1.04), L.cap || Infinity), parts = h > 130 ? 4 : h > 46 ? 2 : 1, step = niceStep(want / parts, parts === 1), goal = Math.min(Math.ceil(want / step - 1e-9) * step, L.cap || Infinity);
+    if (!L.max.x || still.matches) L.max.jump(goal); else if (L.max.to !== goal) { L.max.to = goal; L.max.eps = goal / 2000; }
+    const y = (v) => base - (Math.min(v, L.max.x) / L.max.x) * h;
+    const hd = heads[LANES.indexOf(L)], px = `translateY(${y0.toFixed(1)}px)`;
+    if (hd.y !== px) hd.el.style.transform = hd.y = px;
+    g.lineWidth = 1 / dpr;
+    const first = !L.ticks.size;
+    for (const a of L.ticks.values()) a.to = 0;
+    for (let v = 0; v <= goal + 1e-6; v += step) { const k = +v.toFixed(3); if (!L.ticks.has(k)) L.ticks.set(k, new Spring(first ? 1 : 0, 7, 0.02)); L.ticks.get(k).to = 1; }
+    for (const [v, a] of L.ticks) {
+      const ly = snap(y(v));
+      if (v > L.max.x * 1.001) continue;
+      g.strokeStyle = ink[v === 0 ? "ink2" : "rule"]; g.globalAlpha = a.x * (v === 0 ? 0.5 : 1); g.beginPath(); g.moveTo(0, ly); g.lineTo(PW, ly); g.stroke();
+      if (v > 0) { g.globalAlpha = a.x; text(fmt(v, Number.isInteger(v) ? 0 : 1), W, ly + fs * 0.98, "right", "ink2"); }      // under its line, clear of the range buttons
+      g.globalAlpha = 1;
+    }
+    g.save(); g.beginPath(); g.rect(0, top - 2, PW, h + 3); g.clip();
+    for (const q of L.lines) plot(g, pts, q, x, y);
+    if (at != null) {
+      const cx = x(pts[at].t);
+      g.strokeStyle = ink.ink2; g.lineWidth = 1 / dpr; g.beginPath(); g.moveTo(snap(cx), top); g.lineTo(snap(cx), base); g.stroke();
+      for (const q of L.lines) { const v = pts[at][q.key]; if (v) { g.fillStyle = ink.ground; g.beginPath(); g.arc(cx, y(v.avg), 4.5, 0, 7); g.fill(); g.fillStyle = ink[q.c]; g.beginPath(); g.arc(cx, y(v.avg), 3, 0, 7); g.fill(); } }
+    }
+    g.restore();
+    if (at == null) for (const q of L.lines) {                          // the live end of each trace
+      const k = pts.findIndex((p) => p.t >= strip.end), p = pts[k], o = pts[k - 1];
+      if (k < 1 || !p[q.key] || !o[q.key]) continue;
+      g.fillStyle = ink[q.c]; g.beginPath(); g.arc(PW, y(o[q.key].avg + (p[q.key].avg - o[q.key].avg) * ((strip.end - o.t) / (p.t - o.t))), 2.2, 0, 7); g.fill();
+    }
+    y0 = base + gap;
+  }
+  if (foot) for (let k = 0; k <= 5; k++) text(k === 5 ? at != null ? clock(pts[at].t) : tr("now") : span < 90 ? tr("backS", Math.round((span * (5 - k)) / 5)) : tr("back", +((span * (5 - k)) / 300).toFixed(1)), (PW * k) / 5, H - 2, k === 0 ? "left" : k === 5 ? "right" : "center", "ink2");
+}
+// at rest each card carries the trace of its own load; its scale opens up to 25, 50 or 100 % as needed
+const scales = {};
+function scaleOf(id, q) {
+  const z = scales[id] || (scales[id] = new Spring(100, 3.5, 0.05)), peak = Math.max(0, ...strip.series.map((p) => p[q.key] ? p[q.key].hi : 0));
+  z.to = hold(id, peak > 46 ? 100 : peak > 22 ? 50 : 25, 20000); if (still.matches) z.jump(z.to);
+  return z;
+}
+function drawTrace(id, q) {
+  const cv = $(id), c0 = sized(cv);
+  if (!c0) return;
+  const { g, W, H, dpr } = c0, fs = parseFloat(styled(cv).fontSize), foot = H > 70 ? fs + 8 : 0, PW = W - fs * 2.4, top = fs * 0.4, base = H - foot - 2, h = base - top, span = strip.span.x, start = strip.end - span * 1000;
+  const x = (t) => ((t - start) / (span * 1000)) * PW, cap = scales[id] ? scales[id].x : 100, y = (v) => base - (Math.min(v, cap) / cap) * h, snap = (v) => (Math.round(v * dpr) + 0.5) / dpr;
+  g.font = `400 ${fs}px Geist, "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif`; g.lineWidth = 1 / dpr;
+  for (const v of cap < 30 ? [0, 12.5, 25] : cap < 60 ? [0, 25, 50] : h > 120 ? [0, 25, 50, 75, 100] : [0, 50, 100]) {
+    if (v > cap * 1.01) continue;
+    g.strokeStyle = ink[v ? "rule" : "ink2"]; g.globalAlpha = v ? 1 : 0.5; g.beginPath(); g.moveTo(0, snap(y(v))); g.lineTo(PW, snap(y(v))); g.stroke(); g.globalAlpha = 1;
+    if (v && v !== 12.5 && (v > cap * 0.9 || h > 60)) { g.textAlign = "right"; g.fillStyle = ink.ink2; g.fillText(v, W, y(v) + fs * 0.36); }
+  }
+  g.save(); g.beginPath(); g.rect(0, top - 2, PW, h + 3); g.clip(); plot(g, strip.series, { ...q, c: "tone0" }, x, y); g.restore();
+  const k = strip.series.findIndex((p) => p.t >= strip.end), p = strip.series[k], o = strip.series[k - 1];
+  if (k > 0 && p[q.key] && o[q.key]) { g.fillStyle = ink.tone0; g.beginPath(); g.arc(PW, y(o[q.key].avg + (p[q.key].avg - o[q.key].avg) * ((strip.end - o.t) / (p.t - o.t))), 2.6, 0, 7); g.fill(); }
+  if (foot) { const n = span < 90 ? 3 : 5; g.fillStyle = ink.ink2; for (let i = 0; i <= n; i++) { g.textAlign = i === 0 ? "left" : i === n ? "right" : "center"; g.fillText(i === n ? tr("now") : span < 90 ? tr("backS", Math.round((span * (n - i)) / n)) : tr("back", +((span * (n - i)) / (60 * n)).toFixed(1)), (PW * i) / n, H - 2); } }
+}
+// the dial at rest: a line runs round the hexagon once a minute, and inside it each core has a cell that fills inwards; clockwise from the middle of the top
+const dial = { cores: [], minute: "", skew: null };
+const rim = (u) => {                        // a point of the unit hexagon at a share of its edge, and the way out from that side
+  const v = (((u * 6 + 0.5) % 6) + 6) % 6, k = Math.floor(v), f = v - k, a = ((k - 2) * Math.PI) / 3, b = a + Math.PI / 3, m = a + Math.PI / 6;
+  return [Math.cos(a) + (Math.cos(b) - Math.cos(a)) * f, Math.sin(a) + (Math.sin(b) - Math.sin(a)) * f, Math.cos(m), Math.sin(m)];
+};
+function tellTime(at) {
+  const text = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  if (dial.minute === text + lang) return;
+  dial.minute = text + lang; say($("clock"), text);
+  plain($("date"), at.toLocaleDateString(lang === "zh" ? "zh-CN" : "en-GB", { month: lang === "zh" ? "long" : "short", day: "numeric", weekday: "short" }));
+}
+const dialOn = mover((now, dt) => {
+  if (!resting || !state) return Infinity;
+  const ms = Date.now() + dial.skew, sec = Math.floor(ms / 1000) % 60;
+  tellTime(new Date(ms)); say($("secs"), String(sec).padStart(2, "0"));
+  let busy = false; for (const c of dial.cores) busy = c.step(dt) || busy;
+  drawDial(still.matches ? sec * 1000 : ms % 60000);
+  return still.matches ? 1000 - (ms % 1000) : busy ? 15 : 30;
+});
+function along(g, cx, cy, r, u, v, on) {     // the hexagon's edge from share u to share v, round its corners
+  const p = rim(u), q = rim(v), step = v < u ? -1 : 1, first = step > 0 ? Math.floor(u * 6 + 0.5) + 1 : Math.ceil(u * 6 + 0.5) - 1;
+  g[on ? "lineTo" : "moveTo"](cx + p[0] * r, cy + p[1] * r);
+  for (let k = first; step > 0 ? k < v * 6 + 0.5 : k > v * 6 + 0.5; k += step) { const c = rim((k - 0.5) / 6); g.lineTo(cx + c[0] * r, cy + c[1] * r); }
+  g.lineTo(cx + q[0] * r, cy + q[1] * r);
+}
+function drawDial(ms) {
+  const c0 = sized($("dial"));
+  if (!c0) return;
+  const { g, W, H } = c0, dot = Math.max(2, W * 0.012), R = W / 2 - dot - 0.5, cx = W / 2, cy = H / 2, u = ms / 60000, n = dial.cores.length, out = R * 0.9, deep = R * 0.15;
+  g.lineCap = "round"; g.lineJoin = "round"; g.lineWidth = Math.max(1.2, R * 0.013);
+  const line = (to, color, alpha) => { g.globalAlpha = alpha; g.strokeStyle = color; g.beginPath(); along(g, cx, cy, R, 0, to); g.stroke(); g.globalAlpha = 1; };
+  line(1, ink.track, 1);
+  if (ms < 1200 && !still.matches) line(1, ink.tone0, (1 - ms / 1200) ** 2);           // the full minute fades as the next begins
+  if (u) line(u, ink.tone0, 1);
+  const tip = rim(u); g.fillStyle = ink.model; g.beginPath(); g.arc(cx + tip[0] * R, cy + tip[1] * R, dot, 0, 7); g.fill();
+  for (let i = 0; i < n; i++) {
+    const a = (i + 0.07) / n, b = (i + 0.93) / n, x = Math.min(1, Math.max(0, dial.cores[i].x)), cell = (r, color) => { g.fillStyle = color; g.beginPath(); along(g, cx, cy, out, a, b); along(g, cx, cy, r, b, a, true); g.closePath(); g.fill(); };
+    cell(out - deep, ink.track); if (x > 0.004) cell(out - deep * x, ink.tone0);
+  }
+}
+// the network's last minute: what comes in rises from the line, what goes out hangs from it, on one scale
+const net = { end: 0, down: new Spring(0.05, 4, 0.0005), up: new Spring(0.05, 4, 0.0005) }, NET_MS = 60000;
+const netOn = mover((now, dt) => {
+  const q = quick.list.filter((p) => p.down != null), fast = q.length > 5 && now - quick.got < 1500, all = fast ? [...samples.filter((p) => p.t < q[0].t), ...q] : samples;
+  const last = all.length ? all[all.length - 1].t : 0;
+  if (!resting || !last) return Infinity;
+  const goal = Math.min(last, last - (fast ? 260 : 1050) + (now - (fast ? quick.got : strip.got))), ms = dt * 1000;
+  net.end = still.matches || Math.abs(goal - net.end) > 4000 ? goal : Math.min(last, net.end + ms + (goal - net.end - ms) * Math.min(1, ms / 1200));
+  const run = all.filter((p) => p.t > net.end - NET_MS - 3000);
+  const top = (k) => Math.max(0.05, ...run.map((p) => p[k] || 0)), down = top("down"), up = top("up");
+  net.down.to = Math.max(down, up * 0.4); net.up.to = Math.max(up, down * 0.4);          // the line leaves each the room it needs
+  if (!net.shown) { net.shown = true; net.down.jump(net.down.to); net.up.jump(net.up.to); }
+  const busy = net.down.step(dt) | net.up.step(dt);
+  drawNet(run);
+  return still.matches ? 1000 : 15;
+});
+function drawNet(run) {
+  const c0 = sized($("net"));
+  if (!c0) return;
+  const { g, W, H, dpr } = c0, PW = W - 4, unit = (H - 6) / (net.down.x + net.up.x), mid = 3 + net.down.x * unit, x = (t) => PW + ((t - net.end) / NET_MS) * PW;
+  g.strokeStyle = ink.rule; g.lineWidth = 1 / dpr; g.beginPath(); g.moveTo(0, mid); g.lineTo(PW, mid); g.stroke();
+  for (const [key, dir, color] of [["down", -1, "tone0"], ["up", 1, "tone1"]]) {
+    const h = net[key].x * unit;
+    const pts = run.filter((p) => p[key] != null).map((p) => [x(p.t), mid + dir * (1 + p[key] * unit)]);
+    if (pts.length < 2) continue;
+    const trace = () => { g.moveTo(...pts[0]); for (let i = 1; i < pts.length - 1; i++) g.quadraticCurveTo(...pts[i], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2); g.lineTo(...pts[pts.length - 1]); };
+    const fill = g.createLinearGradient(0, mid, 0, mid + dir * h); fill.addColorStop(0, `${ink[color]}14`); fill.addColorStop(1, `${ink[color]}66`);
+    g.save(); g.beginPath(); g.rect(0, 0, PW, H); g.clip();
+    g.beginPath(); trace(); g.lineTo(pts[pts.length - 1][0], mid); g.lineTo(pts[0][0], mid); g.closePath(); g.fillStyle = fill; g.fill();
+    g.beginPath(); trace(); g.strokeStyle = ink[color]; g.lineWidth = 1.3; g.lineJoin = "round"; g.stroke(); g.restore();
+    const k = pts.findIndex((p) => p[0] >= PW);
+    if (k > 0) { const [a, b] = [pts[k - 1], pts[k]]; g.fillStyle = ink[color]; g.beginPath(); g.arc(PW, a[1] + ((b[1] - a[1]) * (PW - a[0])) / (b[0] - a[0]), 2, 0, 7); g.fill(); }
+  }
+}
+watch($("dial"), dialOn); watch($("net"), netOn);
+for (const id of ["traceGpu", "traceCpu"]) watch($(id), () => { if (resting) { digest(); drawTrace(id, id === "traceGpu" ? GPU : CPU); } });
+function headings() {
+  const p = hover && strip.at != null ? strip.series[strip.at] : null;
+  for (const { lines } of heads) for (const { q, name, unit, k1, v1, k2, v2 } of lines) {
+    plain(name, q.name || tr(q.label)); plain(unit, q.unit);
+    plain(k1, p || !q.avg ? "" : tr("avg")); plain(k2, p || !q.avg ? "" : tr("peak"));
+    say(v1, p ? p[q.key] ? fmt(p[q.key].avg) : tr("noData") : q.avg ? fmt(q.avg) : "", "", !!p); say(v2, p || !q.avg ? "" : fmt(q.peak), "", !!p);
+  }
+}
+const redraw = () => stripOn();
+const spanOf = () => resting ? 60 : rangeSec;      // at rest the last minute, like the network's
+{
+  const cv = $("chart"), point = (e) => { hover = { x: e.clientX }; redraw(); }, off = () => { hover = null; redraw(); };
+  cv.addEventListener("pointerdown", point); cv.addEventListener("pointermove", point);
+  for (const ev of ["pointerleave", "pointercancel", "blur"]) cv.addEventListener(ev, off);
+  cv.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") return off();
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    hover = { i: (hover && hover.i != null ? hover.i : strip.series.length) + (e.key === "ArrowLeft" ? -1 : 1) };
+    redraw();
+  });
+  watch(cv, () => { digest(); drawStrip(); });
+}
+function ranges() { for (const b of document.querySelectorAll("[data-range]")) b.setAttribute("aria-pressed", String(Number(b.dataset.range) === rangeSec)); }
+document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { rangeSec = Number(b.dataset.range); localStorage.setItem("dash-range", String(rangeSec)); ranges(); digest(); }));
+addEventListener("resize", () => { view.w = innerWidth; view.h = innerHeight; render(); });
+document.fonts.load('500 14px "Geist"').then(redraw, () => {});
+
+// ---- theme ----
+const saved = localStorage.getItem("dash-theme");
+if (saved) document.documentElement.dataset.theme = saved;
+const recolour = () => {
+  colours(); hex.stale = true; redraw(); dialOn(); netOn(); GLOWS.forEach(paintGlow); airOn();
+  let meta = document.querySelector("meta[name=theme-color]");         // the phone's status bar takes the page's ground
+  if (!meta) { meta = put("meta"); meta.name = "theme-color"; document.head.append(meta); }
+  meta.content = ink.ground;
+};
+$("theme").addEventListener("click", () => {
+  const next = getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "light" : "dark";
+  swap(() => { document.documentElement.dataset.theme = next; localStorage.setItem("dash-theme", next); recolour(); });
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", recolour);
+recolour();
+
+// ---- phone access (button only on this computer) ----
+let isLocal = false, phoneOn = false, lastPhone = null;
+function showPhone(info) {
+  lastPhone = info; phoneOn = !!info.enabled;
+  const ready = !!(info.enabled && info.urls && info.urls.length);
+  $("phoneQr").innerHTML = ready && info.qr ? info.qr : "";             // SVG made by the dashboard server
+  $("phoneState").textContent = tr(ready ? "phoneOn" : info.enabled ? "phoneNoNet" : "phoneOff");
+  $("phoneUrl").textContent = ready ? info.urls[0] : "";
+  $("phoneSteps").hidden = !ready; $("phoneToggle").textContent = tr(info.enabled ? "phoneTurnOff" : "phoneTurnOn");
+}
+$("phoneBtn").addEventListener("click", async () => {
+  try { showPhone(await (await fetch("/phone", { cache: "no-store" })).json()); } catch { return; }
+  $("phoneDlg").showModal();
+});
+$("phoneToggle").addEventListener("click", async () => {
+  try { showPhone(await (await fetch("/phone", { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify({ on: !phoneOn }) })).json()); }
+  catch { $("phoneState").textContent = tr("phoneFail"); }
+});
+$("phoneClose").addEventListener("click", () => $("phoneDlg").close());
+
+// ---- full screen and keeping the screen on (phones) ----
+$("fsBtn").hidden = !(matchMedia("(pointer: coarse)").matches && document.fullscreenEnabled);
+$("fsBtn").addEventListener("click", () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); });
+function fsLabel() {
+  const on = !!document.fullscreenElement;
+  $("fsIcon").setAttribute("d", on ? "M6 2v4H2M10 2v4h4M14 10h-4v4M2 10h4v4" : "M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4");
+  $("fsBtn").title = tr(on ? "exitFullscreen" : "fullscreen"); $("fsBtn").setAttribute("aria-label", $("fsBtn").title);
+}
+document.addEventListener("fullscreenchange", fsLabel);
+async function keepAwake() {   // browsers allow this only on https or this computer; elsewhere it does nothing
+  try { if (navigator.wakeLock && document.visibilityState === "visible") await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { keepAwake(); if (!document.hidden) { for (const m of movers) { m.last = performance.now(); m.wait = 0; } hex.stale = true; render(); digest(); wake(); } });
+keepAwake();
+
+// ---- live connection ----
+let conn = "connecting", lastMsg = 0, built = 0;
+function drawConn() { $("conn").textContent = conn !== "live" ? tr(conn) : resting ? "" : clock(lastMsg); }        // at rest the page has its own clock
+function atRest() {                         // a few seconds in a row, so that switching models does not flip the page
+  const off = !state.model.online && !(state.services || {}).agent;
+  offFor = off ? offFor + 1 : 0;
+  return off && (resting || !took.shape || offFor > 4);
+}
+function settle() {
+  const rest = took.rest;
+  if (rest === resting) return;
+  resting = rest; net.shown = false; document.body.classList.toggle("rest", rest);
+  for (const el of box.keys()) measure(el);
+  hex.stale = true; drawConn();
+}
+// the most there was lately: the page makes room at once and gives it back only when it has not been needed for a while
+const held = new Map();
+function hold(key, v, ms) { const h = held.get(key), now = performance.now(); if (!h || v >= h.v || now - h.at > ms) { held.set(key, { v, at: now }); return v; } return h.v; }
+function took(d) { state = d.state; phoneOn = !!d.phone; lastMsg = Date.now(); conn = "live"; strip.got = performance.now(); const skew = (d.at || state.now) * 1000 - lastMsg; dial.skew = dial.skew == null || Math.abs(skew - dial.skew) > 5000 ? skew : Math.max(dial.skew - 1, skew);      // a late message only makes the clock seem behind, so the soonest one counts
+  $("note").hidden = true; drawConn();
+  if (!state.model.online) held.delete("ses");
+  took.room = hold("ses", (state.model.sessions || []).length, 25000); took.goals = hold("goals", ((state.goal || {}).goals || []).length, 25000);
+  const shape = [took.room, took.goals, (state.model.sessions || []).length, ((state.goal || {}).goals || []).length, state.model.online, state.model.backend, took.rest = atRest()].join();
+  if (!took.shape) { settle(); render(); } else if (shape === took.shape) render(true); else if (turning) return later("digest", digest);      // one change at a time: the next second looks again
+  else swap(() => { settle(); render(); }, took.rest !== resting);              // sessions or goals came or went
+  took.shape = shape; if (strip.series.length) later("digest", digest); else digest();
+}
+function connect() {
+  const es = new EventSource("/events");
+  es.addEventListener("hello", (e) => { const d = JSON.parse(e.data); if (built && d.page && d.page !== built) return location.reload(); built = d.page;      // the page itself was updated
+    samples = d.history || []; isLocal = !!d.local; $("phoneBtn").hidden = !isLocal; took(d); });
+  es.addEventListener("pulse", (e) => pulse(JSON.parse(e.data)));
+  es.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    if (d.sample && (!samples.length || d.sample.t > samples[samples.length - 1].t)) { samples.push(d.sample); if (samples.length > MAX_SAMPLES) samples.shift(); }
+    took(d);
+  };
+  es.onerror = () => { conn = "reconnecting"; drawConn(); if (es.readyState === EventSource.CLOSED) setTimeout(connect, 10000); };   // the browser gives up after an error page: keep trying
+}
+function checkStale() { if (lastMsg && Date.now() - lastMsg > 15000) { $("note").textContent = tr(isLocal ? "stoppedLocal" : "stoppedRemote"); $("note").hidden = false; } }
+setInterval(checkStale, 5000);
+
+function applyLang() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  for (const e of document.querySelectorAll("[data-t]")) e.textContent = tr(e.dataset.t);
+  for (const e of document.querySelectorAll("[data-t-aria]")) e.setAttribute("aria-label", tr(e.dataset.tAria));
+  for (const e of document.querySelectorAll("[data-t-title]")) e.title = tr(e.dataset.tTitle);
+  $("lang").textContent = tr("langBtn"); $("lang").title = tr("langSwitch"); $("lang").setAttribute("aria-label", tr("langSwitch"));
+  $("chart").setAttribute("aria-label", tr("chartAria")); for (const id of ["traceGpu", "traceCpu"]) $(id).setAttribute("aria-label", tr("traceAria"));
+  if (lastPhone) showPhone(lastPhone);
+  if (!$("note").hidden) checkStale();
+  $("net").setAttribute("aria-label", tr("netAria")); fsLabel(); ranges(); drawConn(); render(); redraw();
+}
+$("lang").addEventListener("click", () => { lang = lang === "zh" ? "en" : "zh"; localStorage.setItem("dash-lang", lang); swap(applyLang); });
+
+applyLang();
+connect();
+</script>
+</body>
+</html>
