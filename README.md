@@ -1,50 +1,68 @@
 <p align="center"><img src="icon.png" width="84" alt=""></p>
 <h1 align="center">Hive Dashboard</h1>
 <p align="center"><a href="https://vertexstudio.au"><b>Vertex Studio</b> Presents</a></p>
-<p align="center">A live dashboard for the language model running on your own PC, made for the phone lying next to it.</p>
+<p align="center">Real-time monitoring for locally hosted language models on Windows</p>
 <p align="center">English · <a href="README.zh-CN.md">中文</a></p>
 
-![Hive Dashboard on a phone in landscape](docs/phone-en.png)
+![Hive Dashboard, phone layout](docs/phone-en.png)
 
-Hive shows what a local model server is doing: speed, sessions, context, and what that costs the graphics card and the processor. It works with **llama.cpp** (`llama-server`) and **Basalt**. When the model is off, it becomes a monitor for the computer itself.
+## Overview
 
-All pictures here show made-up demo data.
+Hive Dashboard displays the live state of a local model server together with GPU, CPU, memory and network metrics. It supports **llama.cpp** (`llama-server`) and **Basalt**. When no model is running, it switches to a system monitoring view.
 
-## What you see
+## Features
 
-**The frame of each card is a gauge.** On the GPU and CPU cards the left side is load and the right side is power. On the model card it is how close each session is to the point where the agent compacts its context. The last fifth is a row of red blocks that light one at a time and flash from 95 %.
+- Generation speed, prompt processing and request statistics
+- Status, context usage and remaining context of each concurrent session
+- GPU and CPU load and power, with gauges refreshed five times per second
+- Speed and load history over 1, 5 or 15 minutes
+- Activity map of mixture-of-experts models (Basalt only)
+- Optional access from phones and tablets on the local network
+- Responsive layout from 360×640 to 1920×1080, light and dark themes, English and Chinese
 
-<img src="docs/red-zone.png" width="480" alt="The red blocks of the GPU card's gauge">
+## Interface
 
-**The hexagons are the model's experts** (Basalt with a mixture-of-experts model). Each cell is a group of experts. Brighter cells are used more, and hollow ones are not in VRAM.
+| Element | Description |
+|---|---|
+| Model card border | Context usage of each session, relative to the next compaction threshold |
+| GPU and CPU card borders | Load on the left, power on the right |
+| Red segments | The range above 80 %. Segments light individually and flash from 95 %. |
+| Hexagonal map | Groups of experts. Brightness indicates activity; hollow cells are not in VRAM. |
+| Hexagonal dial | Seconds, and the load of each CPU core |
 
-**Every session has its own cell**, numbered like its part of the frame: writing, reading the prompt, waiting, or running tools.
+**Concurrent sessions**
 
-![Six sessions at once](docs/phone-sessions-en.png)
+![Concurrent sessions](docs/phone-sessions-en.png)
 
-**With the model off**, a hexagonal dial shows the seconds and the load of each CPU core, beside network, disk and the busiest program.
+**System monitoring view**
 
-![The resting view](docs/phone-rest-en.png)
+![System monitoring view](docs/phone-rest-en.png)
 
-Portrait and desktop, dark and light:
+**Portrait layout**
 
 <p>
-  <img src="docs/portrait-en.png" width="240" alt="Portrait, model running">
-  <img src="docs/portrait-rest-en.png" width="240" alt="Portrait, at rest">
+  <img src="docs/portrait-en.png" width="240" alt="Portrait layout, model running">
+  <img src="docs/portrait-rest-en.png" width="240" alt="Portrait layout, system monitoring">
 </p>
 
-![Desktop](docs/desktop-en.png)
-![Desktop, light](docs/desktop-light-en.png)
+**Desktop layout**
 
-Everything fits on one screen from 360×640 to 1920×1080. The page is in English and Chinese.
+![Desktop layout, dark theme](docs/desktop-en.png)
+![Desktop layout, light theme](docs/desktop-light-en.png)
+
+**Gauge detail**
+
+<img src="docs/red-zone.png" width="480" alt="Red segments of the GPU gauge">
+
+Screenshots show demonstration data.
 
 ## Requirements
 
 - Windows 10 or 11
-- Python 3.10 or newer
-- An NVIDIA card with its driver (`nvidia-smi`) for the GPU figures
+- Python 3.10 or later
+- NVIDIA GPU and driver, for GPU metrics
 
-## Start
+## Installation
 
 ```
 git clone https://github.com/sylvesterxzh-afk/hive-dashboard.git
@@ -52,52 +70,57 @@ cd hive-dashboard
 Hive-Dashboard.bat
 ```
 
-The first start sets up a Python environment in `.venv`; after that it opens http://127.0.0.1:9940 right away.
+The first launch creates a virtual environment and installs the dependencies. The dashboard is served at http://127.0.0.1:9940.
 
-To look around without a model or a graphics card, run `python demo.py` and open http://127.0.0.1:19941.
+To preview the interface without a model or GPU, run `python demo.py` and open http://127.0.0.1:19941.
 
-### On the phone
+## Phone access
 
-Click **Phone** at the top right of the page on the PC, switch phone access on, and scan the code. The phone has to be on the same Wi-Fi. Windows may ask whether Python may accept connections; allow it for private networks only.
+1. Select **Phone** in the top right corner of the dashboard on the host computer and enable access.
+2. Connect the phone to the same network and scan the QR code.
 
-There is **no password**: while phone access is on, every device on that network can open the page. It is off by default, and only the PC can switch it.
+Phone access is disabled by default and can only be changed on the host computer.
 
-## Settings
+> [!WARNING]
+> Phone access has no authentication. While it is enabled, any device on the same network can view the dashboard.
 
-Hive looks for llama-server on port 8080. For anything else, copy `config.example.json` to `config.json` and keep only the lines you need.
+## Configuration
 
-| Setting | Meaning |
-|---|---|
-| `port` | Port of the dashboard, 9940 by default. `Hive-Dashboard.bat` opens 9940. |
-| `model_url` | Address of llama-server or Basalt |
-| `logs` | Folder with llama-server's log files, named `server-*.log`. Adds the figures of finished requests, such as prompt speed and draft acceptance. |
-| `compact_at` | Context sizes, in tokens, at which your agent compacts. The model card's gauge fills up to the next one. |
-| `hide_in_name` | Beginnings to leave out of long model names |
-| `llama_specs` | What llama-server does not report about itself: `kv`, `drafter`, `spec` |
-| `cpu_max_w` | Full scale of the CPU power gauge, in watts |
-| `programs` | The programs at the top, found by `process` name, Windows `service`, or `docker`. The resting view appears when the model and every program marked `agent` are off. |
-| `goals` | Folder of a helper that keeps OpenCode sessions going until a goal is met (`state.json`, `settings.json`) |
-| `basalt_models` | JSON file that names the pack behind each Basalt model alias |
-| `ram_watch` | Writes the programs that use the most memory to `ram-watch.log` every five minutes |
+By default, Hive Dashboard connects to `llama-server` on port 8080. To change the defaults, copy `config.example.json` to `config.json`. All settings are optional.
 
-If Hive does not start, run `.venv\Scripts\python server.py` in a terminal to see why.
+| Setting | Description | Default |
+|---|---|---|
+| `port` | Dashboard port. If changed, update the address in `Hive-Dashboard.bat`. | `9940` |
+| `model_url` | Address of the model server | `http://127.0.0.1:8080` |
+| `logs` | Directory of `llama-server` logs (`server-*.log`), required for statistics of completed requests | – |
+| `compact_at` | Context sizes, in tokens, at which the agent compacts its context | – |
+| `hide_in_name` | Prefixes to omit from model names | – |
+| `llama_specs` | Parameters not reported by `llama-server`: `kv`, `drafter`, `spec` | – |
+| `cpu_max_w` | Full scale of the CPU power gauge, in watts | Automatic |
+| `programs` | Programs shown in the header, identified by `process`, `service` or `docker`. The system monitoring view appears when the model and all programs marked `agent` are stopped. | OpenCode, model, Docker |
+| `goals` | Directory of an OpenCode goal helper (`state.json`, `settings.json`) | – |
+| `basalt_models` | JSON file that maps Basalt model aliases to model files | – |
+| `ram_watch` | Log the processes with the highest memory usage every five minutes | `false` |
+
+To diagnose startup problems, run `.venv\Scripts\python server.py` in a terminal.
 
 ## Privacy
 
-Hive reads numbers, not conversations. It takes a few numeric fields from the server's status pages and the timing lines from its log, and passes on no prompts or replies. The one exception is optional: with `goals` set, the page shows the titles of the sessions followed there. Nothing is sent to the internet.
+Hive Dashboard processes numeric metrics only. It does not display, store or transmit prompts or responses, and does not send data to the internet. If `goals` is configured, the titles of the corresponding sessions are displayed.
 
 ## Development
 
-`server.py` collects the numbers and `index.html` is the whole page; there is no build step.
+`server.py` collects the metrics; `index.html` contains the complete interface. No build step is required.
 
 ```
 python -m unittest discover tests
-node dev/check.mjs 19951 en,zh one two       # does everything fit, in 20 screen sizes
-node dev/shots.mjs out one/en/915x412        # pictures (set PORT)
+node dev/check.mjs 19951 en,zh one two
 ```
 
-The two scripts in `dev` need Node 22 and Chrome. `PYTHON` and `CHROME` set other paths.
+The second command verifies the layout in 20 screen sizes and requires Node.js 22 and Chrome.
 
 ## License
 
-[MIT](LICENSE) © 2026 [Vertex Studio](https://vertexstudio.au). The [Geist](https://github.com/vercel/geist-font) typeface is under the [SIL Open Font License](geist-OFL.txt).
+Released under the [MIT License](LICENSE). © 2026 [Vertex Studio](https://vertexstudio.au)
+
+The [Geist](https://github.com/vercel/geist-font) typeface is licensed under the [SIL Open Font License 1.1](geist-OFL.txt).
